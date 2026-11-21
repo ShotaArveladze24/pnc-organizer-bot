@@ -1,0 +1,11 @@
+# secrets and data - never commit
+.env
+data/
+*.db
+*.db-journal
+backups/
+
+.venv/
+venv/
+__pycache__/
+.pytest_cache/

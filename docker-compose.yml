@@ -1,0 +1,9 @@
+services:
+  pnc-organizer-bot:
+    build: .
+    env_file: .env
+    environment:
+      TASKBOT_DB: /data/taskbot.db
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
