@@ -169,8 +169,10 @@ class Database:
     def seed(self, default_owner: str, default_project: str) -> None:
         with self.tx() as c:
             c.execute("INSERT OR IGNORE INTO owners(name) VALUES (?)", (default_owner,))
-            c.execute("INSERT OR IGNORE INTO projects(name, is_default) VALUES (?, 1)", (default_project,))
-            c.execute("UPDATE projects SET is_default = 1 WHERE name = ?", (default_project,))
+            # The default project is identified by is_default, so it can be renamed later.
+            if not c.execute("SELECT 1 FROM projects WHERE is_default = 1").fetchone():
+                c.execute("INSERT OR IGNORE INTO projects(name) VALUES (?)", (default_project,))
+                c.execute("UPDATE projects SET is_default = 1 WHERE name = ?", (default_project,))
 
     # ----------------------------------------------------------------- owners
     def list_owners(self) -> list[sqlite3.Row]:
@@ -225,9 +227,9 @@ class Database:
         with self.tx() as c:
             return c.execute("INSERT INTO projects(name) VALUES (?)", (name,)).lastrowid
 
-    def rename_project(self, old: str, new: str) -> bool:
+    def rename_project(self, project_id: int, new: str) -> bool:
         with self.tx() as c:
-            return c.execute("UPDATE projects SET name = ? WHERE name = ?", (new, old)).rowcount > 0
+            return c.execute("UPDATE projects SET name = ? WHERE id = ?", (new, project_id)).rowcount > 0
 
     def delete_project(self, project_id: int, fallback_project_id: int) -> None:
         """Delete a project, moving its tasks to the fallback project."""
@@ -259,6 +261,10 @@ class Database:
         with self.tx() as c:
             return c.execute("INSERT INTO features(project_id, name) VALUES (?, ?)", (project_id, name)).lastrowid
 
+    def rename_feature(self, feature_id: int, new: str) -> bool:
+        with self.tx() as c:
+            return c.execute("UPDATE features SET name = ? WHERE id = ?", (new, feature_id)).rowcount > 0
+
     def delete_feature(self, feature_id: int) -> None:
         with self.tx() as c:
             c.execute("DELETE FROM features WHERE id = ?", (feature_id,))
@@ -277,6 +283,13 @@ class Database:
     def add_folder(self, name: str) -> int:
         with self.tx() as c:
             return c.execute("INSERT INTO folders(name) VALUES (?)", (name,)).lastrowid
+
+    def get_folder_by_id(self, folder_id: int) -> Optional[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM folders WHERE id = ?", (folder_id,)).fetchone()
+
+    def rename_folder(self, folder_id: int, new: str) -> bool:
+        with self.tx() as c:
+            return c.execute("UPDATE folders SET name = ? WHERE id = ?", (new, folder_id)).rowcount > 0
 
     def delete_folder(self, folder_id: int) -> None:
         with self.tx() as c:

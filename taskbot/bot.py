@@ -33,6 +33,7 @@ from .parsing import (
     format_date,
     is_drive_url,
     parse_kv,
+    parse_multi_edit,
     parse_priority,
     parse_status,
     parse_tag_ops,
@@ -60,7 +61,9 @@ Send any text, link or file → the bot proposes a new task (defaults: 9-Undefin
 /search &lt;text&gt; · /stats
 
 <b>Edit</b>
-/set &lt;id&gt; &lt;field&gt; &lt;value&gt; — fields: title, description, priority, status, owner, deadline, project, feature, folder, tags, recurrence, parent
+✏️ on a task card → the edit menu stays open, so you can change several fields one after the other; "📝 Several fields at once" lets you send them in one message
+/set &lt;id&gt; field=value field=value … — e.g. <code>/set 12 priority=1 owner=Anna deadline=30/11/2026 title="New title"</code> (or one <code>field: value</code> per line). All values are checked first: if one is wrong nothing changes.
+Fields: title, description, priority, status, owner, deadline, project, feature, folder, tags, recurrence, parent
 /done &lt;id&gt; · /status &lt;id&gt; &lt;s&gt; · /prio &lt;id&gt; &lt;p&gt; · /deadline &lt;id&gt; &lt;date|none&gt; · /assign &lt;id&gt; &lt;owner&gt;
 /move &lt;id&gt; project="Name" [feature="Name"]
 /tag &lt;id&gt; +tag -tag · /tags
@@ -75,9 +78,10 @@ Send any text, link or file → the bot proposes a new task (defaults: 9-Undefin
 
 <b>Setup</b>
 /owners · /owner add &lt;name&gt; [telegram_id] · /owner link &lt;name&gt; &lt;telegram_id|me&gt; · /owner rename &lt;old&gt; | &lt;new&gt; · /owner del &lt;name&gt;
-/projects · /project &lt;name&gt; · /project add|rename|del ...
-/features [project] · /feature add &lt;project&gt; | &lt;name&gt; · /feature del &lt;project&gt; | &lt;name&gt;
-/folders · /folder &lt;name&gt; · /folder add|del &lt;name&gt;
+/projects · /project &lt;name&gt; · /project add &lt;name&gt; · /project rename &lt;old&gt; | &lt;new&gt; · /project del &lt;name&gt;
+/features [project] · /feature add &lt;project&gt; | &lt;name&gt; · /feature rename &lt;project&gt; | &lt;old&gt; | &lt;new&gt; · /feature del &lt;project&gt; | &lt;name&gt;
+/folders · /folder &lt;name&gt; · /folder add &lt;name&gt; · /folder rename &lt;old&gt; | &lt;new&gt; · /folder del &lt;name&gt;
+(/projects and /folders also show ✏️ rename buttons)
 /digest on|off — daily summary in this chat
 /export — CSV of all tasks
 /cancel — abort the current input
@@ -113,6 +117,16 @@ FIELD_HINTS = {
     "recurrence": "Send daily, weekly, monthly, yearly or none.",
     "parent": "Send the parent task id, or 'none' to make it a top-level task.",
 }
+
+MULTI_HINT = (
+    "Send the fields to change, one per line, for example:\n"
+    "<code>priority: 1\nowner: PNC\ndeadline: 30/11/2026\nstatus: 1\ntags: work urgent</code>\n\n"
+    "or on one line: <code>priority=1 owner=PNC title=\"New title\"</code>\n"
+    "Fields: title, description, priority, status, owner, deadline, project, feature, folder, tags, "
+    "recurrence, parent. (/cancel to abort)"
+)
+
+RENAME_KINDS = {"pj": "project", "ft": "feature", "fo": "folder"}
 
 
 # ------------------------------------------------------------------ helpers
@@ -491,22 +505,48 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await reply(update.message, views.stats_text(svc_of(context).stats()))
 
 
-async def _after_edit(message: Message, svc: TaskService, task_id: int, spawned) -> None:
-    await show_task(message, svc, task_id)
+async def _after_edit(message: Message, svc: TaskService, task_id: int, spawned, keep_editing=False) -> None:
+    if keep_editing:
+        task = svc.require_task(task_id)
+        await reply(message, edit_menu_text(svc, task), kb.task_edit_menu(task_id))
+    else:
+        await show_task(message, svc, task_id)
     for t in spawned:
         await message.reply_text(
             f"🔁 Next occurrence created: #{t.id} due {format_date(t.deadline)}",
         )
 
 
+def edit_menu_text(svc: TaskService, task) -> str:
+    return views.task_card(svc, task) + "\n\n✏️ <b>Choose a field to edit</b> (the menu stays open; press ✅ when done)"
+
+
+SET_USAGE = (
+    "Usage: /set <id> field=value [field=value …]\n"
+    'e.g. /set 12 priority=1 owner=PNC deadline=30/11/2026 title="New title"\n'
+    "or /set <id> <field> <value> for a single field"
+)
+
+
 @restricted
 async def cmd_set(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not context.args or len(context.args) < 3:
-        raise ServiceError("Usage: /set <id> <field> <value>")
-    task_id = parse_task_id(context.args[0])
-    field, value = context.args[1], " ".join(context.args[2:])
+    # keep the raw text so that multi-line input survives
+    parts = (update.message.text or "").split(maxsplit=2)
+    if len(parts) < 3:
+        raise ServiceError(SET_USAGE)
+    task_id = parse_task_id(parts[1])
+    body = parts[2]
+    first_line = body.splitlines()[0]
+    first_word = first_line.split()[0]
+    if "=" not in first_word and ":" not in first_word and "\n" not in body.strip():
+        # legacy form: /set <id> <field> <value>
+        if len(first_line.split()) < 2:
+            raise ServiceError(SET_USAGE)
+        fields = {first_word: first_line.split(maxsplit=1)[1]}
+    else:
+        fields = parse_multi_edit(body)
     svc = svc_of(context)
-    _, spawned = svc.set_field(task_id, field, value, actor_of(update))
+    _, spawned = svc.set_fields(task_id, fields, actor_of(update))
     await _after_edit(update.message, svc, task_id, spawned)
 
 
@@ -814,14 +854,18 @@ async def cmd_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 @restricted
 async def cmd_projects(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     svc = svc_of(context)
-    lines = []
+    lines, buttons = [], []
     for p in svc.db.list_projects():
-        lines.append(f"📁 <b>{html.escape(p['name'])}</b> — {p['open_tasks']} open")
+        default = " (default)" if p["is_default"] else ""
+        lines.append(f"📁 <b>{html.escape(p['name'])}</b>{default} — {p['open_tasks']} open")
+        buttons.append((p["name"], f"rn:pj:{p['id']}"))
         for f in svc.db.list_features(p["id"]):
             lines.append(f"    └ 🧩 {html.escape(f['name'])} — {f['open_tasks']} open")
+            buttons.append((f"{p['name']} / {f['name']}", f"rn:ft:{f['id']}"))
     await reply(update.message, "<b>Projects</b>\n\n" + "\n".join(lines)
                 + "\n\n/project &lt;name&gt; shows its tasks · /project add &lt;name&gt; · "
-                  "/feature add &lt;project&gt; | &lt;feature&gt;")
+                  "/feature add &lt;project&gt; | &lt;feature&gt;\nTap ✏️ to rename:",
+                kb.rename_keyboard(buttons))
 
 
 @restricted
@@ -845,10 +889,8 @@ async def cmd_project(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         p = svc.db.get_project(old)
         if not p:
             raise ServiceError(f"Unknown project '{old}'")
-        if p["is_default"]:
-            raise ServiceError("The default project cannot be renamed here (TASKBOT_DEFAULT_PROJECT)")
-        svc.db.rename_project(old, new)
-        await update.message.reply_text(f"📁 '{old}' renamed to '{new}'.")
+        old, new = svc.rename_project(p["id"], new)
+        await update.message.reply_text(f"📁 Project '{old}' renamed to '{new}'.")
     elif sub in ("del", "delete", "remove"):
         p = svc.db.get_project(rest)
         if not p:
@@ -924,6 +966,16 @@ async def cmd_feature(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             raise ServiceError("Feature already exists")
         svc.db.add_feature(p["id"], name)
         await update.message.reply_text(f"🧩 Feature '{name}' added to '{p['name']}'.")
+    elif sub == "rename":
+        proj_name, old, new = _split_pipe(rest, 3, "/feature rename <project> | <old> | <new>")
+        p = svc.db.get_project(proj_name)
+        if not p:
+            raise ServiceError(f"Unknown project '{proj_name}'")
+        f = svc.db.get_feature(p["id"], old)
+        if not f:
+            raise ServiceError(f"Feature '{old}' not found in '{p['name']}'")
+        old, new = svc.rename_feature(f["id"], new)
+        await update.message.reply_text(f"🧩 Feature '{old}' renamed to '{new}'.")
     elif sub in ("del", "delete", "remove"):
         proj_name, name = _split_pipe(rest, 2, "/feature del <project> | <feature>")
         p = svc.db.get_project(proj_name)
@@ -939,9 +991,12 @@ async def cmd_feature(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 @restricted
 async def cmd_folders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     svc = svc_of(context)
-    lines = [f"🗄 <b>{html.escape(f['name'])}</b> — {f['open_tasks']} open" for f in svc.db.list_folders()]
+    folders = svc.db.list_folders()
+    lines = [f"🗄 <b>{html.escape(f['name'])}</b> — {f['open_tasks']} open" for f in folders]
     await reply(update.message, "<b>Folders</b>\n\n" + ("\n".join(lines) or "No folders yet.")
-                + "\n\n/folder add &lt;name&gt; · /folder del &lt;name&gt; · /folder &lt;name&gt;")
+                + "\n\n/folder add &lt;name&gt; · /folder rename &lt;old&gt; | &lt;new&gt; · /folder del &lt;name&gt; · "
+                  "/folder &lt;name&gt;" + ("\nTap ✏️ to rename:" if folders else ""),
+                kb.rename_keyboard([(f["name"], f"rn:fo:{f['id']}") for f in folders]))
 
 
 @restricted
@@ -960,6 +1015,13 @@ async def cmd_folder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             raise ServiceError("Folder already exists")
         svc.db.add_folder(rest)
         await update.message.reply_text(f"🗄 Folder '{rest}' created.")
+    elif sub == "rename":
+        old, new = _split_pipe(rest, 2, "/folder rename <old> | <new>")
+        f = svc.db.get_folder(old)
+        if not f:
+            raise ServiceError(f"Unknown folder '{old}'")
+        old, new = svc.rename_folder(f["id"], new)
+        await update.message.reply_text(f"🗄 Folder '{old}' renamed to '{new}'.")
     elif sub in ("del", "delete", "remove"):
         f = svc.db.get_folder(rest)
         if not f:
@@ -1014,7 +1076,16 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await reply(msg, views.draft_card(draft), kb.draft_edit_menu(did))
             elif kind == "task_field":
                 _, spawned = svc.set_field(state["task_id"], state["field"], text, actor_of(update))
-                await _after_edit(msg, svc, state["task_id"], spawned)
+                await _after_edit(msg, svc, state["task_id"], spawned, keep_editing=True)
+            elif kind == "task_multi":
+                _, spawned = svc.set_fields(state["task_id"], parse_multi_edit(text), actor_of(update))
+                await _after_edit(msg, svc, state["task_id"], spawned, keep_editing=True)
+            elif kind == "rename":
+                entity, eid = state["entity"], state["id"]
+                renamer = {"project": svc.rename_project, "feature": svc.rename_feature,
+                           "folder": svc.rename_folder}[entity]
+                old, new = renamer(eid, text)
+                await msg.reply_text(f"✏️ {entity.capitalize()} '{old}' renamed to '{new}'.")
             elif kind == "remind":
                 rem = svc.add_reminder(state["task_id"], text, actor_of(update))
                 task = svc.require_task(state["task_id"])
@@ -1127,13 +1198,15 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif head == "tm":
         task = svc.require_task(int(parts[1]))
         await q.answer()
-        await edit_or_reply(update, views.task_card(svc, task) + "\n\n✏️ <b>Choose a field to edit</b>",
-                            kb.task_edit_menu(task.id))
+        await edit_or_reply(update, edit_menu_text(svc, task), kb.task_edit_menu(task.id))
     elif head == "tf":
         task_id, field = int(parts[1]), parts[2]
         task = svc.require_task(task_id)
         await q.answer()
-        if field in kb.CHOICE_FIELDS:
+        if field == "multi":
+            set_awaiting(context, kind="task_multi", task_id=task_id)
+            await q.message.reply_text(f"#{task_id} — {MULTI_HINT}", parse_mode=ParseMode.HTML)
+        elif field in kb.CHOICE_FIELDS:
             options = kb.choices(svc.db, field, task.project_id)
             if field == "feature" and len(options) == 1:
                 raise ServiceError(f"Project '{task.project}' has no features. Add one with /feature add")
@@ -1148,7 +1221,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _, spawned = svc.set_field(task_id, field, _choice_value_to_name(svc, field, value), actor)
         task = svc.require_task(task_id)
         await q.answer("Saved")
-        await edit_or_reply(update, views.task_card(svc, task), kb.task_actions(task))
+        await edit_or_reply(update, edit_menu_text(svc, task), kb.task_edit_menu(task_id))
         for t in spawned:
             await q.message.reply_text(f"🔁 Next occurrence created: #{t.id} due {format_date(t.deadline)}")
     elif head == "ta":
@@ -1189,6 +1262,21 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             svc.delete_task(task_id)
             await q.answer("Deleted")
             await edit_or_reply(update, f"🗑 Task #{task_id} deleted.")
+
+    # ---------------------------------------------------------- rename
+    elif head == "rn":
+        entity, eid = RENAME_KINDS[parts[1]], int(parts[2])
+        if entity == "project":
+            row = svc.db.get_project_by_id(eid)
+        elif entity == "feature":
+            row = svc.db.get_feature_by_id(eid)
+        else:
+            row = svc.db.get_folder_by_id(eid)
+        if not row:
+            raise ServiceError(f"This {entity} no longer exists")
+        set_awaiting(context, kind="rename", entity=entity, id=eid)
+        await q.answer()
+        await q.message.reply_text(f"✏️ Send the new name for {entity} '{row['name']}' (or /cancel).")
 
     # ---------------------------------------------------------- drafts
     elif head == "dc":

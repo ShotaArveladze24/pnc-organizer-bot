@@ -204,3 +204,70 @@ def test_file_upload_creates_task_with_attachment(env):
     assert len(svc.db.attachments(t.id)) == 2
     press(f"ta:{t.id}:files")
     assert any(e == "sendDocument" for e, _ in bot.calls)
+
+
+def test_edit_menu_stays_open_for_several_changes(env):
+    bot, svc, send, press = env
+    send("Task to edit")
+    press(find_button(bot, "dc:"))
+    press("tm:1")
+    press("tf:1:priority")
+    press(find_button(bot, "tv:1:priority:1"))
+    # still in the edit menu
+    find_button(bot, "tf:1:status")
+    press("tf:1:status")
+    press(find_button(bot, "tv:1:status:1"))
+    find_button(bot, "tf:1:owner")
+    press("tf:1:title")
+    send("Edited title")
+    assert "Choose a field to edit" in sent_texts(bot)[-1]
+    press("tf:1:multi")
+    send("deadline: 30/11/2026\ntags: a b")
+    t = svc.require_task(1)
+    assert (t.title, t.priority, t.status, t.tags) == ("Edited title", Priority.HIGH, Status.IN_PROGRESS, ["a", "b"])
+    assert t.deadline.isoformat() == "2026-11-30"
+    press(find_button(bot, "t:1"))  # ✅ Done editing
+    find_button(bot, "ta:1:remind")  # back to the normal card
+
+
+def test_set_command_multi(env):
+    bot, svc, send, press = env
+    send("x")
+    press(find_button(bot, "dc:"))
+    send('/set 1 priority=0 title="Big one" deadline=none')
+    t = svc.require_task(1)
+    assert (t.title, t.priority, t.deadline) == ("Big one", Priority.CRITICAL, None)
+    send("/set 1\nstatus: 4\nowner: PNC")
+    assert svc.require_task(1).status == Status.WAITING_FOR_OTHER
+    send("/set 1 priority 2")  # legacy single-field form
+    assert svc.require_task(1).priority == Priority.MEDIUM
+    send("/set 1 priority=7 title=Nope")
+    assert "Nothing was changed" in sent_texts(bot)[-1]
+    assert svc.require_task(1).title == "Big one"
+
+
+def test_rename_buttons_and_commands(env):
+    bot, svc, send, press = env
+    send("/project add Web")
+    send("/feature add Web | Login")
+    send("/folder add Work")
+    send("/projects")
+    pid = svc.db.get_project("Web")["id"]
+    press(f"rn:pj:{pid}")
+    send("Website")
+    assert svc.db.get_project("Website")["id"] == pid
+    fid = svc.db.get_feature(pid, "Login")["id"]
+    press(f"rn:ft:{fid}")
+    send("Auth")
+    assert svc.db.get_feature_by_id(fid)["name"] == "Auth"
+    send("/folders")
+    press(find_button(bot, "rn:fo:"))
+    send("Office")
+    assert svc.db.get_folder("Office")
+    send("/folder rename Office | Work")
+    send("/feature rename Website | Auth | Login")
+    send("/project rename No PROJECT | Inbox")
+    assert svc.db.get_folder("Work") and svc.db.get_feature(pid, "Login")
+    assert svc.db.default_project()["name"] == "Inbox"
+    send("/project rename Website | Inbox")
+    assert "already exists" in sent_texts(bot)[-1]

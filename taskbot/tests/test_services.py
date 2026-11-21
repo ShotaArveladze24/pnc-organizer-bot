@@ -240,3 +240,83 @@ def test_month_counts(svc):
     make(svc, deadline="05/12/2026")
     assert svc.month_counts(2026, 11) == {date(2026, 11, 5): 2}
     assert svc.month_counts(2026, 12) == {date(2026, 12, 5): 1}
+
+
+def test_set_fields_applies_all(svc):
+    svc.db.add_owner("Anna")
+    svc.db.add_project("Website")
+    svc.db.add_feature(svc.db.get_project("Website")["id"], "Login")
+    svc.db.add_folder("Work")
+    t = make(svc)
+    t, spawned = svc.set_fields(t.id, {
+        "title": "Renamed", "prio": "1", "owner": "Anna", "due": "30/11/2026", "status": "1",
+        "feature": "Login", "project": "Website", "folder": "Work", "tags": "a b",
+    }, "me")
+    assert (t.title, t.priority, t.owner, t.deadline, t.status) == (
+        "Renamed", Priority.HIGH, "Anna", date(2026, 11, 30), Status.IN_PROGRESS)
+    assert (t.project, t.feature, t.folder, t.tags) == ("Website", "Login", "Work", ["a", "b"])
+    assert spawned == []
+
+
+def test_set_fields_is_all_or_nothing(svc):
+    t = make(svc, "Original")
+    with pytest.raises(ServiceError) as exc:
+        svc.set_fields(t.id, {"title": "Changed", "priority": "7", "owner": "Nobody", "colour": "red"}, "me")
+    msg = str(exc.value)
+    assert "Nothing was changed" in msg and "priority" in msg and "owner" in msg and "colour" in msg
+    t = svc.require_task(t.id)
+    assert t.title == "Original" and t.priority == Priority.UNDEFINED
+
+
+def test_set_fields_recurrence_uses_new_deadline_and_status_last(svc):
+    t = make(svc, deadline="none")
+    t, spawned = svc.set_fields(t.id, {"status": "5", "recurrence": "weekly", "deadline": "20/11/2026"}, "me")
+    assert t.status == Status.COMPLETED and len(spawned) == 1
+    assert spawned[0].deadline == date(2026, 11, 27)
+    with pytest.raises(ServiceError):
+        svc.set_fields(make(svc, deadline="none").id, {"recurrence": "daily"}, "me")
+
+
+def test_set_fields_feature_checked_against_new_project(svc):
+    svc.db.add_project("A")
+    svc.db.add_project("B")
+    svc.db.add_feature(svc.db.get_project("B")["id"], "Only-in-B")
+    t = make(svc, project="A")
+    with pytest.raises(ServiceError):
+        svc.set_fields(t.id, {"feature": "Only-in-B"}, "me")
+    t, _ = svc.set_fields(t.id, {"project": "B", "feature": "Only-in-B"}, "me")
+    assert (t.project, t.feature) == ("B", "Only-in-B")
+
+
+def test_rename_entities(svc):
+    svc.db.add_project("Web")
+    pid = svc.db.get_project("Web")["id"]
+    fid = svc.db.add_feature(pid, "Login")
+    svc.db.add_feature(pid, "Signup")
+    foid = svc.db.add_folder("Work")
+    svc.db.add_folder("Home")
+    t = make(svc, project="Web", feature="Login", folder="Work")
+    assert svc.rename_project(pid, "Website") == ("Web", "Website")
+    assert svc.rename_feature(fid, "Auth") == ("Login", "Auth")
+    assert svc.rename_folder(foid, "Office") == ("Work", "Office")
+    t = svc.require_task(t.id)
+    assert (t.project, t.feature, t.folder) == ("Website", "Auth", "Office")
+    with pytest.raises(ServiceError):
+        svc.rename_feature(fid, "signup")  # duplicate in the same project (case-insensitive)
+    with pytest.raises(ServiceError):
+        svc.rename_folder(foid, "home")
+    with pytest.raises(ServiceError):
+        svc.rename_project(pid, "no project")
+    with pytest.raises(ServiceError):
+        svc.rename_folder(foid, "  ")
+    assert svc.rename_folder(foid, "office") == ("Office", "office")  # changing case only is fine
+
+
+def test_default_project_can_be_renamed(svc, cfg):
+    default_id = svc.db.default_project()["id"]
+    svc.rename_project(default_id, "Inbox")
+    assert svc.new_draft("x").project == "Inbox"
+    svc.db.seed(cfg.default_owner, cfg.default_project)  # what happens at the next start
+    assert [p["name"] for p in svc.db.list_projects()] == ["Inbox"]
+    t = make(svc)
+    assert t.project == "Inbox"

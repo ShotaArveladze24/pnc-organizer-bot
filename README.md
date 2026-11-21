@@ -72,13 +72,30 @@ Owner    — managed list (/owner); default "PNC"; optionally linked to a Telegr
 * **Eisenhower Matrix** — `/matrix`: Important = priority 0/1; Urgent = deadline within `TASKBOT_URGENT_DAYS`
   (default 3) or overdue. `/matrix Q1` lists one quadrant.
 * **Calendar** — `/calendar`: month grid, days with open tasks marked `•n`; tap a day to list its tasks.
-* **Edit / move** — buttons on the card, or `/set <id> <field> <value>`, `/move <id> project="X" feature="Y"`
-  (subtasks move too), `/tag <id> +a -b`, shortcuts `/done`, `/status`, `/prio`, `/deadline`, `/assign`.
+* **Edit / move** — press ✏️ on the card: the edit menu stays open after each change, so you can change several
+  fields in a row, then press ✅ *Done editing*. *📝 Several fields at once* lets you send them in one message.
+  The same works with a command:
+  `/set 12 priority=1 owner=Anna deadline=30/11/2026 title="New title"` or one `field: value` per line:
+
+  ```
+  /set 12
+  status: 1
+  deadline: 30/11/2026
+  tags: work urgent
+  ```
+
+  All values are checked first: if one is wrong, nothing is changed and every problem is listed.
+  `/move <id> project="X" feature="Y"` (subtasks move too), `/tag <id> +a -b`, shortcuts `/done`, `/status`,
+  `/prio`, `/deadline`, `/assign`.
 * **Reminders** — `/remind <id> -1d` (before the deadline, counted from `TASKBOT_DEADLINE_TIME`, default 09:00;
   they follow the deadline if it changes), `in 2h`, `25/11/2026 14:30`, `tomorrow 10:00`; several per task.
   Sent to the chat where the task was created and to the owner's linked Telegram account.
 * **Setup** — `/owner add|link|rename|del`, `/project add|rename|del`, `/feature add|del <project> | <name>`,
   `/folder add|del`.
+* **Rename** — `/projects` and `/folders` show ✏️ buttons; tap one and send the new name. Or:
+  `/project rename <old> | <new>`, `/feature rename <project> | <old> | <new>`, `/folder rename <old> | <new>`.
+  Tasks keep their links to the renamed item. The default project ("No PROJECT") can be renamed too and stays
+  the default for new tasks.
 
 ### Extras
 

@@ -52,6 +52,34 @@ EDITABLE_FIELDS = (
     "parent",
 )
 
+# Accepted alternative names for fields in /set and multi-field edits
+FIELD_ALIASES = {
+    "name": "title",
+    "desc": "description",
+    "prio": "priority",
+    "due": "deadline",
+    "date": "deadline",
+    "tag": "tags",
+    "repeat": "recurrence",
+    "owner": "owner",
+}
+
+# Order in which a multi-field edit is applied
+APPLY_ORDER = (
+    "title",
+    "description",
+    "priority",
+    "owner",
+    "folder",
+    "tags",
+    "deadline",
+    "project",
+    "feature",
+    "parent",
+    "recurrence",
+    "status",
+)
+
 QUADRANTS = {
     "Q1": ("🔥 Do first", "Urgent & Important"),
     "Q2": ("📅 Schedule", "Important, not urgent"),
@@ -112,7 +140,7 @@ class TaskService:
         tags: Optional[list[str]] = None,
         parent_id: Optional[int] = None,
     ) -> Draft:
-        project = self.cfg.default_project
+        project = self.default_project_name()
         feature = None
         if parent_id is not None:
             parent = self.require_task(parent_id)
@@ -198,6 +226,9 @@ class TaskService:
         return self.require_task(task_id)
 
     # --------------------------------------------------------------- lookups
+    def default_project_name(self) -> str:
+        return self.db.default_project()["name"]
+
     def require_task(self, task_id: int) -> Task:
         task = self.db.get_task(task_id)
         if not task:
@@ -265,7 +296,7 @@ class TaskService:
         elif name == "project":
             self.move(task_id, value, None, actor, log=False)
         elif name == "feature":
-            project = task.project or self.cfg.default_project
+            project = task.project or self.default_project_name()
             feature = None if value.strip().lower() in ("", "none", "-") else value
             self.move(task_id, project, feature, actor, log=False)
         elif name == "folder":
@@ -285,6 +316,118 @@ class TaskService:
             raise ServiceError(f"Unknown field '{name}'. Editable: {', '.join(EDITABLE_FIELDS)}")
         self.db.log(task_id, actor, f"{name} → {value.strip() or '(empty)'}")
         return self.require_task(task_id), spawned
+
+    def validate_fields(self, task: Task, fields: dict[str, str]) -> dict[str, str]:
+        """Check every value without writing anything. Returns the fields with canonical names.
+
+        Raises ServiceError listing all the problems found.
+        """
+        canonical: dict[str, str] = {}
+        for raw_name, value in fields.items():
+            name = FIELD_ALIASES.get(raw_name.lower().strip(), raw_name.lower().strip())
+            if name in canonical:
+                raise ServiceError(f"Field '{name}' given twice")
+            canonical[name] = value
+        errors = []
+        project_name = canonical.get("project", task.project or self.default_project_name())
+        new_deadline = task.deadline
+        for name, value in canonical.items():
+            try:
+                none = value.strip().lower() in ("", "none", "-")
+                if name not in EDITABLE_FIELDS:
+                    raise ServiceError(f"unknown field (editable: {', '.join(EDITABLE_FIELDS)})")
+                if name == "title" and not value.strip():
+                    raise ServiceError("cannot be empty")
+                elif name == "priority":
+                    self._parse(parse_priority, value)
+                elif name == "status":
+                    self._parse(parse_status, value)
+                elif name == "owner":
+                    self._require_owner(value)
+                elif name == "deadline":
+                    new_deadline = self._parse(parse_date, value, self.today())
+                elif name == "project":
+                    self._require_project(value)
+                elif name == "feature" and not none:
+                    proj = self.db.get_project(project_name.strip())
+                    if proj:  # an unknown project is already reported on its own
+                        self._require_feature(proj, value)
+                elif name == "folder" and not none:
+                    self._require_folder(value)
+                elif name == "parent" and not none:
+                    v = value.strip().lstrip("#")
+                    if not v.isdigit():
+                        raise ServiceError("must be a task id or 'none'")
+                    pid = int(v)
+                    if pid == task.id or pid in {t.id for t in self._descendants(task.id)}:
+                        raise ServiceError("a task cannot be a subtask of itself or of its own subtasks")
+                    self.require_task(pid)
+            except ServiceError as exc:
+                errors.append(f"• {name}: {exc}")
+        if "recurrence" in canonical:
+            try:
+                if self._parse(parse_recurrence, canonical["recurrence"]) and not new_deadline:
+                    errors.append("• recurrence: a recurring task needs a deadline")
+            except ServiceError as exc:
+                errors.append(f"• recurrence: {exc}")
+        if errors:
+            raise ServiceError("Nothing was changed:\n" + "\n".join(errors))
+        return canonical
+
+    def set_fields(self, task_id: int, fields: dict[str, str], actor: str) -> tuple[Task, list[Task]]:
+        """Change several fields at once. All values are validated first: either all change or none."""
+        if not fields:
+            raise ServiceError("No fields given. Example: priority=1 owner=PNC deadline=30/11/2026")
+        task = self.require_task(task_id)
+        canonical = self.validate_fields(task, fields)
+        spawned: list[Task] = []
+        # project before feature, deadline before recurrence, status last (it may spawn a recurrence)
+        for name in sorted(canonical, key=lambda n: APPLY_ORDER.index(n)):
+            _, new = self.set_field(task_id, name, canonical[name], actor)
+            spawned += new
+        return self.require_task(task_id), spawned
+
+    # ---------------------------------------------------------------- rename
+    def _check_new_name(self, new: str) -> str:
+        new = new.strip()
+        if not new:
+            raise ServiceError("The new name cannot be empty")
+        if len(new) > 100:
+            raise ServiceError("The new name is too long (max 100 characters)")
+        return new
+
+    def rename_project(self, project_id: int, new: str) -> tuple[str, str]:
+        new = self._check_new_name(new)
+        proj = self.db.get_project_by_id(project_id)
+        if not proj:
+            raise ServiceError("Project not found")
+        other = self.db.get_project(new)
+        if other and other["id"] != project_id:
+            raise ServiceError(f"A project named '{other['name']}' already exists")
+        self.db.rename_project(project_id, new)
+        return proj["name"], new
+
+    def rename_feature(self, feature_id: int, new: str) -> tuple[str, str]:
+        new = self._check_new_name(new)
+        feat = self.db.get_feature_by_id(feature_id)
+        if not feat:
+            raise ServiceError("Feature not found")
+        other = self.db.get_feature(feat["project_id"], new)
+        if other and other["id"] != feature_id:
+            raise ServiceError(f"This project already has a feature named '{other['name']}'")
+        self.db.rename_feature(feature_id, new)
+        return feat["name"], new
+
+    def rename_folder(self, folder_id: int, new: str) -> tuple[str, str]:
+        new = self._check_new_name(new)
+        folder = self.db.get_folder_by_id(folder_id)
+        if not folder:
+            raise ServiceError("Folder not found")
+        other = self.db.get_folder(new)
+        if other and other["id"] != folder_id:
+            raise ServiceError(f"A folder named '{other['name']}' already exists")
+        self.db.rename_folder(folder_id, new)
+        return folder["name"], new
 
     def set_status(self, task_id: int, status: Status, actor: str, log: bool = True) -> list[Task]:
         task = self.require_task(task_id)
@@ -335,7 +478,7 @@ class TaskService:
         """Move a task (and its subtasks) under another project and/or feature."""
         task = self.require_task(task_id)
         project = self._require_project(project_name) if project_name else self._require_project(
-            task.project or self.cfg.default_project
+            task.project or self.default_project_name()
         )
         feature = self._require_feature(project, feature_name) if feature_name else None
         ids = [task_id] + [t.id for t in self._descendants(task_id)]

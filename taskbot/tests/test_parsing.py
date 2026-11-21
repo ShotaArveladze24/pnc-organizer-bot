@@ -132,3 +132,17 @@ def test_links_and_tags():
 def test_parse_kv():
     kv, rest = parse_kv('all project="My Project" feature=API')
     assert kv == {"project": "My Project", "feature": "API"} and rest == ["all"]
+
+
+def test_parse_multi_edit():
+    from taskbot.parsing import parse_multi_edit
+
+    assert parse_multi_edit('priority=1 owner=PNC title="New title"') == {
+        "priority": "1", "owner": "PNC", "title": "New title"}
+    assert parse_multi_edit("priority: 1\nTitle: Meeting at 10:00\n\ndeadline: 30/11/2026") == {
+        "priority": "1", "title": "Meeting at 10:00", "deadline": "30/11/2026"}
+    assert parse_multi_edit('status: 1\ntags="a b" folder=Home') == {"status": "1", "tags": "a b", "folder": "Home"}
+    with pytest.raises(ParseError):
+        parse_multi_edit("priority=1 hello")
+    with pytest.raises(ParseError):
+        parse_multi_edit("priority=1\npriority: 2")

@@ -2,7 +2,7 @@
 
 Callback data (max 64 bytes):
   t:<id>                      show task card
-  tm:<id>                     task edit menu
+  tm:<id>                     task edit menu (stays open after each change)
   tf:<id>:<field>             edit a task field (choice list or text prompt)
   tv:<id>:<field>:<value>     set a task field to a chosen value
   ta:<id>:<action>            task action (files, notes, history, delete, delok, sub, remind, link)
@@ -13,6 +13,7 @@ Callback data (max 64 bytes):
   fa:<key>                    attach a pending upload to an existing task (asks for id)
   cal:<yyyy>:<mm>             calendar month
   cald:<yyyy-mm-dd>           tasks of a day
+  rn:<pj|ft|fo>:<id>          rename a project / feature / folder (asks for the new name)
   noop                        does nothing
 """
 
@@ -72,8 +73,16 @@ def task_edit_menu(task_id: int) -> InlineKeyboardMarkup:
               "description", "recurrence", "parent"]
     buttons = [B(f.capitalize() if f != "recurrence" else "Repeat", callback_data=f"tf:{task_id}:{f}") for f in fields]
     rows = _rows(buttons, 3)
-    rows.append([B("⬅️ Back", callback_data=f"t:{task_id}")])
+    rows.append([B("📝 Several fields at once", callback_data=f"tf:{task_id}:multi")])
+    rows.append([B("✅ Done editing", callback_data=f"t:{task_id}")])
     return InlineKeyboardMarkup(rows)
+
+
+def rename_keyboard(items: list[tuple[str, str]]) -> InlineKeyboardMarkup | None:
+    """items: (label, callback_data) for each renamable entity."""
+    if not items:
+        return None
+    return InlineKeyboardMarkup(_rows([B(f"✏️ {label}"[:40], callback_data=data) for label, data in items], 2))
 
 
 def draft_actions(did: str) -> InlineKeyboardMarkup:

@@ -296,6 +296,36 @@ def parse_kv(text: str) -> tuple[dict[str, str], list[str]]:
     return kv, rest
 
 
+_LINE_FIELD_RE = re.compile(r"^\s*([A-Za-z_]+)\s*:\s*(.*)$")
+
+
+def parse_multi_edit(text: str) -> dict[str, str]:
+    """Parse several field values.
+
+    Accepts one field per line ("priority: 1"), key=value pairs on a line
+    ('priority=1 owner=PNC title="New title"'), or a mix of both.
+    """
+    fields: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        m = _LINE_FIELD_RE.match(line)
+        if m and "=" not in line.split(":", 1)[0]:
+            pairs = {m.group(1).lower(): m.group(2).strip()}
+        else:
+            pairs, rest = parse_kv(line)
+            if rest:
+                raise ParseError(
+                    f"Could not understand '{' '.join(rest)}'. Use field=value (quote values with spaces) "
+                    "or one 'field: value' per line."
+                )
+        for k, v in pairs.items():
+            if k in fields:
+                raise ParseError(f"Field '{k}' given twice")
+            fields[k] = v
+    return fields
+
+
 def parse_task_id(text: str) -> int:
     s = text.strip().lstrip("#")
     if not s.isdigit():
