@@ -1,0 +1,38 @@
+slug = "development-workflow"
+name = "Development Workflow"
+kind = "project"
+category = "Development"
+layout = "board"
+about = "A kanban flow for a development team: backlog, in progress, waiting for review, done."
+
+[[features]]
+name = "Backlog"
+[[features]]
+name = "Sprint"
+
+[[items]]
+title = "How to use this template"
+info = true
+description = "Statuses are the columns: To start = backlog, In progress, Waiting for other = in review, Completed = done. Use the Board view."
+
+[[items]]
+title = "Sprint planning"
+feature = "Sprint"
+date = "monday"
+due_time = "10:00"
+recurrence = "every 2 weeks"
+priority = 1
+
+[[items]]
+title = "Daily stand-up"
+feature = "Sprint"
+date = "tomorrow"
+due_time = "09:15"
+recurrence = "every weekday"
+
+[[items]]
+title = "Sprint review and retrospective"
+feature = "Sprint"
+offset_days = 11
+due_time = "16:00"
+recurrence = "every 2 weeks"

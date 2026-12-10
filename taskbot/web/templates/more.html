@@ -15,6 +15,14 @@
   </ul>
 </section>
 
+{% if goals %}
+<section class="card">
+  <h2>🎯 Goals</h2>
+  <ul class="plain">{% for name, g in goals %}<li><b>{{ name }}</b>: today {{ g.today }}{% if g.daily_goal %}/{{ g.daily_goal }}{% endif %} · this week {{ g.week }}{% if g.weekly_goal %}/{{ g.weekly_goal }}{% endif %}{% if g.streak %} · 🔥 {{ g.streak }}-day streak{% endif %}{% if g.vacation %} · 🏖 on vacation{% endif %}</li>{% endfor %}</ul>
+  <p class="hint">Set your goals in <a href="/settings">Settings</a>.</p>
+</section>
+{% endif %}
+
 <section class="card">
   <h2>🏷 Tags <small>open tasks</small></h2>
   <p>{% for t in tags %}<a class="tag" href="/tasks?tag={{ t.tag|urlencode }}">#{{ t.tag }} ({{ t.n }})</a> {% else %}No tags yet.{% endfor %}</p>
@@ -30,7 +38,7 @@
 
 <section class="card">
   <h2>⬇️ Export</h2>
-  <p><a class="btn" href="/export">Download all tasks (CSV)</a></p>
+  <p><a class="btn" href="/export">Download all tasks (CSV)</a> <a class="btn" href="/import">Import from CSV</a> <a class="btn" href="/activity?csv=1">Activity (CSV)</a></p>
 </section>
 
 <section class="card">

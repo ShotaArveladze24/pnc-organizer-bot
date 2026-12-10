@@ -1,0 +1,25 @@
+slug = "one-on-one"
+name = "1-on-1 Meeting"
+kind = "project"
+category = "Meetings"
+layout = "list"
+about = "A recurring check-in between a manager and a team member, with a running agenda."
+
+[[items]]
+title = "How to use this template"
+info = true
+description = "Both people add topics to the agenda during the week as notes on the next 1-on-1 task."
+
+[[items]]
+title = "1-on-1"
+date = "next week"
+due_time = "15:00"
+recurrence = "every 2 weeks"
+priority = 2
+reminders = ["-1d"]
+subtasks = ["Wins since last time", "Blockers and help needed", "Feedback both ways", "Growth and goals", "Agree next steps"]
+
+[[items]]
+title = "Topics to raise"
+info = true
+description = "Write topics here as notes so they are not forgotten."

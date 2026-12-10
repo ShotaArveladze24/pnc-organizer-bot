@@ -1,0 +1,25 @@
+slug = "goals-feedback"
+name = "Goals & Feedback Meeting"
+kind = "project"
+category = "Meetings"
+layout = "list"
+about = "A quarterly conversation to review goals, give feedback and set the next goals."
+
+[[items]]
+title = "Prepare: review last quarter's goals"
+offset_days = 0
+priority = 2
+subtasks = ["Collect results per goal", "Gather feedback from peers", "Note examples"]
+
+[[items]]
+title = "Goals & feedback meeting"
+offset_days = 7
+due_time = "11:00"
+recurrence = "every 3 months"
+priority = 1
+reminders = ["-1d"]
+subtasks = ["What went well", "What to improve", "Goals for next quarter", "Support needed"]
+
+[[items]]
+title = "Write down the agreed goals"
+offset_days = 8

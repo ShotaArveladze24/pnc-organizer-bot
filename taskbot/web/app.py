@@ -1,19 +1,22 @@
-"""PNC Organizer web app: the bot's commands plus list, matrix and calendar views in the browser.
+"""PNC Organizer web app: the bot's commands plus list, board, matrix, calendar, upcoming, filters, templates
+and activity views in the browser.
 
 It runs behind Pineapple Hub (mini-pineapple/hub), which does the login: every request must carry
 the hub's link key (X-Hub-Secret = HUB_SECRET in .env) and says who is using the app (X-Hub-User,
 X-Hub-Name). Tasks are shared by the whole team, as in the bot. Files stay on Telegram: the web
 app shows and downloads them through the bot, and uploads go through the bot too.
+
+Routes for planning, filters, templates, activity, import and settings are in pages.py.
 """
 
 from __future__ import annotations
 
-import calendar
 import hashlib
 import hmac
 import logging
 import secrets
 from datetime import date, timedelta
+from itertools import groupby
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, unquote, urlencode
@@ -25,21 +28,28 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import UploadFile
 
+from .. import capture
 from ..config import Config
 from ..db import Database, TaskFilter
-from ..models import HIGH_PRIORITIES, OPEN_STATUSES, RECURRENCES, Priority, Status
+from ..models import BOARD_STATUSES, HIGH_PRIORITIES, OPEN_STATUSES, RECURRENCES, Priority, Status
 from ..parsing import ParseError, format_date, is_drive_url, parse_priority, parse_status
-from ..services import EDITABLE_FIELDS, QUADRANTS, ServiceError, TaskService
+from ..services import ACTOR_ID, EDITABLE_FIELDS, QUADRANTS, ServiceError, TaskService
 from ..views import deadline_badge
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 MAX_UPLOAD = 20 * 1024 * 1024  # Telegram bots can send and fetch files up to 20 MB
+STATIC_VERSION = "3"
 
 VIEWS = {
     "open": "Open", "today": "Today", "week": "This week", "nextweek": "Next week", "overdue": "Overdue",
     "nodate": "No date", "high": "High priority", "all": "All",
 }
+GROUPS = {"none": "No grouping", "date": "Date", "status": "Status", "priority": "Priority", "owner": "Owner",
+          "project": "Project", "feature": "Feature", "folder": "Folder", "tag": "Tag"}
+SORTS = {"deadline": "Deadline", "priority": "Priority", "created": "Newest first", "title": "Title",
+         "manual": "Manual (drag to reorder)"}
+COLORS = ("", "#d9534f", "#f0ad4e", "#5cb85c", "#2f6fdb", "#8e44ad", "#16a085", "#7f8c8d")
 
 
 class Me:
@@ -51,6 +61,108 @@ class Me:
         return f"{self.name or self.id} (web)"
 
 
+def group_tasks(tasks, by: str, today: date):
+    """[(group label, tasks)] in a sensible order."""
+    if by == "none" or not by:
+        return [("", tasks)]
+
+    def key(t):
+        if by == "date":
+            if not t.deadline:
+                return (3, "", "No date")
+            if t.deadline < today and not t.is_closed:
+                return (0, "", "Overdue")
+            return (1, t.deadline.isoformat(), t.deadline.strftime("%A %d/%m/%Y"))
+        if by == "status":
+            return (BOARD_STATUSES.index(t.status), "", f"{t.status.icon} {t.status.label}")
+        if by == "priority":
+            return (int(t.priority), "", f"{t.priority.icon} {t.priority.label}")
+        if by == "owner":
+            return (t.owner is None, (t.owner or "").lower(), t.owner or "No owner")
+        if by == "project":
+            return (t.project is None, (t.project or "").lower(), t.project or "No project")
+        if by == "feature":
+            label = f"{t.project} / {t.feature}" if t.feature else f"{t.project or 'No project'} (no feature)"
+            return (t.feature is None, label.lower(), label)
+        if by == "folder":
+            return (t.folder is None, (t.folder or "").lower(), t.folder or "No folder")
+        return (0, "", "")
+
+    if by == "tag":
+        groups: dict[str, list] = {}
+        for t in tasks:
+            for tag in t.tags or ["(no tag)"]:
+                groups.setdefault(tag, []).append(t)
+        return sorted(((f"#{k}" if k != "(no tag)" else k, v) for k, v in groups.items()),
+                      key=lambda g: (g[0] == "(no tag)", g[0]))
+    ordered = sorted(tasks, key=key)  # stable: keeps the chosen sort inside each group
+    return [(k[2], list(g)) for k, g in groupby(ordered, key=key)]
+
+
+class Helpers:
+    """What the route modules share."""
+
+    def __init__(self, app: FastAPI, svc: TaskService, cfg: Config, templates: Jinja2Templates):
+        self.app, self.svc, self.cfg, self.templates = app, svc, cfg, templates
+
+    def csrf_for(self, user_id: int) -> str:
+        return hmac.new(self.cfg.hub_secret.encode(), f"csrf:{user_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+    def prefs(self, request: Request) -> dict[str, str]:
+        if not hasattr(request.state, "prefs"):
+            request.state.prefs = self.svc.db.get_prefs(request.state.me.id)
+        return request.state.prefs
+
+    def me_owner(self, request: Request):
+        return self.svc.db.owner_by_user(request.state.me.id)
+
+    def render(self, request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+        me: Me = request.state.me
+        flash = request.cookies.get("pnc_flash")
+        undo = request.cookies.get("pnc_undo", "")
+        owner = self.me_owner(request)
+        ctx.update(me=me, csrf=self.csrf_for(me.id), today=self.svc.today(), path=request.url.path,
+                   flash=unquote(flash) if flash else None, undo_id=int(undo) if undo.isdigit() else None,
+                   prefs=self.prefs(request), nav_projects=self.svc.db.list_projects(),
+                   nav_filters=self.svc.db.list_filters(owner["id"] if owner else None), static_v=STATIC_VERSION,
+                   full_url=str(request.url.path) + (f"?{request.url.query}" if request.url.query else ""))
+        response = self.templates.TemplateResponse(request, name, ctx, status_code=status_code)
+        if flash:
+            response.delete_cookie("pnc_flash")
+        if undo:
+            response.delete_cookie("pnc_undo")
+        return response
+
+    @staticmethod
+    def go(url: str, message: str = "", undo_id: Optional[int] = None) -> RedirectResponse:
+        response = RedirectResponse(url, status_code=303)
+        if message:
+            response.set_cookie("pnc_flash", quote(message), max_age=60, httponly=True, samesite="lax")
+        if undo_id:
+            response.set_cookie("pnc_undo", str(undo_id), max_age=60, httponly=True, samesite="lax")
+        return response
+
+    @staticmethod
+    def form(request: Request) -> dict[str, str]:
+        f = getattr(request.state, "form", None) or {}
+        return {k: v for k, v in f.items() if isinstance(v, str)}
+
+    @staticmethod
+    def safe_back(url: str, default: str) -> str:
+        return url if url.startswith("/") and not url.startswith("//") else default
+
+    def task_or_404(self, task_id: int):
+        task = self.svc.db.get_task(task_id)
+        if not task:
+            raise HTTPException(404, "That task does not exist.")
+        return task
+
+    def choices(self) -> dict:
+        db = self.svc.db
+        return {"owners": db.list_owners(), "projects": db.list_projects(), "features": db.list_features(),
+                "folders": db.list_folders(), "tags": db.all_tags()}
+
+
 def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
                telegram: Optional[httpx.AsyncClient] = None) -> FastAPI:
     cfg = cfg or Config.from_env()
@@ -60,13 +172,14 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
     app.state.telegram = telegram  # injected in tests; otherwise one client per call
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals.update(Priority=Priority, Status=Status, VIEWS=VIEWS, QUADRANTS=QUADRANTS,
-                                 RECURRENCES=RECURRENCES, fmt=format_date, badge=deadline_badge)
+                                 RECURRENCES=RECURRENCES, fmt=format_date, badge=deadline_badge, GROUPS=GROUPS,
+                                 SORTS=SORTS, COLORS=COLORS, BOARD_STATUSES=BOARD_STATUSES,
+                                 describe_rule=capture.describe_rule)
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+    h = Helpers(app, svc, cfg, templates)
+    render, go, form, task_or_404, choices = h.render, h.go, h.form, h.task_or_404, h.choices
 
     # ------------------------------------------------------------ hub, user, CSRF
-    def csrf_for(user_id: int) -> str:
-        return hmac.new(cfg.hub_secret.encode(), f"csrf:{user_id}".encode(), hashlib.sha256).hexdigest()[:32]
-
     @app.middleware("http")
     async def from_hub_only(request: Request, call_next):
         if request.url.path.startswith("/static/"):
@@ -80,41 +193,20 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
         raw = request.headers.get("x-hub-user", "0")
         request.state.me = Me(int(raw) if raw.isdigit() else 0, unquote(request.headers.get("x-hub-name", "")),
                               request.headers.get("x-hub-admin") == "1")
+        ACTOR_ID.set(request.state.me.id or None)
         if request.method == "POST":
-            form = await request.form()
-            if not secrets.compare_digest(str(form.get("csrf", "")), csrf_for(request.state.me.id)):
+            if request.headers.get("content-type", "").startswith("application/json"):
+                token = request.headers.get("x-csrf", "")
+            else:
+                f = await request.form()
+                token = str(f.get("csrf", ""))
+                request.state.form = f
+            if not secrets.compare_digest(token, h.csrf_for(request.state.me.id)):
                 return HTMLResponse("Your page was out of date. Go back, reload and try again.", status_code=403)
-            request.state.form = form
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         return response
-
-    def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
-        me: Me = request.state.me
-        flash = request.cookies.get("pnc_flash")
-        ctx.update(me=me, csrf=csrf_for(me.id), today=svc.today(), path=request.url.path,
-                   flash=unquote(flash) if flash else None)
-        response = templates.TemplateResponse(request, name, ctx, status_code=status_code)
-        if flash:
-            response.delete_cookie("pnc_flash")
-        return response
-
-    def go(url: str, message: str = "") -> RedirectResponse:
-        response = RedirectResponse(url, status_code=303)
-        if message:
-            response.set_cookie("pnc_flash", quote(message), max_age=60, httponly=True, samesite="lax")
-        return response
-
-    def form(request: Request) -> dict[str, str]:
-        f = getattr(request.state, "form", None) or {}
-        return {k: v for k, v in f.items() if isinstance(v, str)}
-
-    def task_or_404(task_id: int):
-        task = svc.db.get_task(task_id)
-        if not task:
-            raise HTTPException(404, "That task does not exist.")
-        return task
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -173,54 +265,98 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
             flt.text = params["q"].strip()
         return flt, errors
 
-    def choices() -> dict:
-        return {"owners": svc.db.list_owners(), "projects": svc.db.list_projects(),
-                "features": svc.db.list_features(), "folders": svc.db.list_folders(), "tags": svc.db.all_tags()}
+    def display_options(request: Request, key: str, params: dict[str, str]) -> tuple[str, str]:
+        """Grouping and sorting of a list: from the URL if given (and then remembered), else remembered."""
+        prefs = h.prefs(request)
+        saved_group, _, saved_sort = prefs.get(f"display:{key}", "none|deadline").partition("|")
+        group = params.get("group") if params.get("group") in GROUPS else saved_group
+        sort = params.get("sort") if params.get("sort") in SORTS else saved_sort
+        if group not in GROUPS:
+            group = "none"
+        if sort not in SORTS:
+            sort = "deadline"
+        if (params.get("group") or params.get("sort")) and request.state.me.id:
+            svc.db.set_pref(request.state.me.id, f"display:{key}", f"{group}|{sort}")
+        return group, sort
 
     @app.get("/")
-    async def home():
-        return go("/tasks")
+    async def home(request: Request):
+        target = h.prefs(request).get("home", "/tasks?view=today")
+        return go(h.safe_back(target, "/tasks"))
 
     @app.get("/tasks", response_class=HTMLResponse)
     async def task_list(request: Request):
         params = {k: v for k, v in request.query_params.items() if v}
         flt, errors = build_filter(params)
-        tasks = svc.db.find_tasks(flt)
         view = params.get("view") or "open"
+        group, sort = display_options(request, f"view:{view}", params)
+        flt.order = sort
+        tasks = svc.db.find_tasks(flt)
         title = VIEWS.get(view, "Tasks")
         if view == "day" and flt.deadline_from:
             title = f"Due {format_date(flt.deadline_from)}"
-        filters_on = {k: v for k, v in params.items() if k not in ("view", "day")}
-        return render(request, "tasks.html", tasks=tasks, view=view, title=title, params=params, errors=errors,
-                      filters_on=filters_on, query=urlencode(params), **choices())
+        if params.get("project") and not errors:
+            title = params["project"] + (f" / {params['feature']}" if params.get("feature") else "")
+        filters_on = {k: v for k, v in params.items() if k not in ("view", "day", "group", "sort")}
+        query = urlencode({k: v for k, v in params.items() if k not in ("group", "sort")})
+        project = svc.db.get_project(params["project"]) if params.get("project") else None
+        return render(request, "tasks.html", groups=group_tasks(tasks, group, svc.today()), count=len(tasks),
+                      view=view, title=title, params=params, errors=errors, filters_on=filters_on, query=query,
+                      group=group, sort=sort, project=project, keep={"view": view, **{
+                          k: v for k, v in params.items() if k not in ("group", "sort", "view")}}, **choices())
 
     @app.get("/matrix", response_class=HTMLResponse)
     async def matrix(request: Request):
         return render(request, "matrix.html", matrix=svc.eisenhower(), urgent_days=cfg.urgent_days)
 
-    @app.get("/calendar", response_class=HTMLResponse)
-    async def month(request: Request, month: str = ""):
-        today = svc.today()
-        try:
-            year, mon = (int(x) for x in month.split("-")) if month else (today.year, today.month)
-            first = date(year, mon, 1)
-        except ValueError:
-            first = today.replace(day=1)
-        counts = svc.month_counts(first.year, first.month)
-        weeks = calendar.Calendar(firstweekday=0).monthdatescalendar(first.year, first.month)
-        prev_m = (first - timedelta(days=1)).replace(day=1)
-        next_m = (first + timedelta(days=32)).replace(day=1)
-        return render(request, "calendar.html", first=first, weeks=weeks, counts=counts,
-                      prev=prev_m.strftime("%Y-%m"), next=next_m.strftime("%Y-%m"))
-
     # ------------------------------------------------------------- one task
+    @app.post("/quick")
+    async def quick_add(request: Request):
+        """One-line capture: the tokens of capture.py fill the fields, the rest is the title."""
+        f, me = form(request), request.state.me
+        text = f.get("text", "").strip()
+        back = h.safe_back(f.get("back", ""), "/tasks")
+        if not text:
+            return go(back, "❗ Type the task first.")
+        urls = [u for u in text.split() if u.startswith(("http://", "https://"))]
+        for u in urls:
+            text = text.replace(u, " ")
+        draft = svc.capture_draft(text, urls=urls, default_title=urls[0] if urls else "")
+        if f.get("project") and not any(k == "project" for k, _ in draft.understood):
+            p = svc.db.get_project(f["project"])
+            if p:
+                draft.project, draft.feature = p["name"], None
+                if f.get("feature") and svc.db.get_feature(p["id"], f["feature"]):
+                    draft.feature = f["feature"]
+        if f.get("deadline") and not any(k == "date" for k, _ in draft.understood):
+            draft.deadline = f["deadline"]
+        try:
+            task = svc.create_from_draft(draft, me.id or None, me.id or None, me.actor)
+        except ServiceError as exc:
+            return go(back, f"❗ {exc}")
+        msg = f"Task #{task.id} “{task.title[:60]}” created"
+        if draft.understood:
+            msg += " · " + ", ".join(f"{k}: {v}" for k, v in draft.understood)
+        notes = [f"{kind} '{name}' does not exist, so it stayed in the title" for kind, name in draft.unknown]
+        notes += draft.warnings
+        if notes:
+            msg += ".\n❗ " + "\n❗ ".join(notes)
+        return go(back, msg + ("" if notes else "."))
+
     @app.get("/tasks/new", response_class=HTMLResponse)
-    async def new_form(request: Request, parent: int = 0):
+    async def new_form(request: Request, parent: int = 0, deadline: str = "", project: str = ""):
         parent_task = svc.db.get_task(parent) if parent else None
         draft = svc.new_draft("", parent_id=parent_task.id if parent_task else None)
         values = {"priority": str(draft.priority), "status": str(draft.status), "owner": draft.owner,
                   "deadline": format_date(draft.deadline_date) if draft.deadline else "", "project": draft.project,
                   "feature": draft.feature or ""}
+        if deadline:
+            try:
+                values["deadline"] = format_date(date.fromisoformat(deadline))
+            except ValueError:
+                pass
+        if project and svc.db.get_project(project):
+            values["project"] = project
         return render(request, "task_form.html", task=None, parent=parent_task, errors=[], values=values,
                       **choices())
 
@@ -234,13 +370,17 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
             draft = svc.new_draft(f.get("title", ""), urls=urls, parent_id=parent_id)
             if not f.get("title", "").strip():
                 errors.append("• title: cannot be empty")
-            for name in ("description", "priority", "status", "owner", "deadline", "project", "feature",
-                         "folder", "tags"):
+            for name in ("description", "priority", "status", "owner", "deadline", "time", "project", "feature",
+                         "folder", "tags", "recurrence"):
                 if name in f and (f[name].strip() or name in ("deadline", "description")):
                     try:
                         svc.set_draft_field(draft, name, f[name] if f[name].strip() else ("none" if name == "deadline" else ""))
                     except ServiceError as exc:
                         errors.append(f"• {name}: {exc}")
+            if draft.recurrence and not draft.deadline:
+                errors.append("• recurrence: a repeating task needs a deadline")
+            if draft.due_time and not draft.deadline:
+                errors.append("• time: a due time needs a deadline")
         except ServiceError as exc:
             errors.append(str(exc))
         if errors:
@@ -248,11 +388,8 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
             return render(request, "task_form.html", status_code=400, task=None, parent=parent_task,
                           errors=errors, values=f, **choices())
         task = svc.create_from_draft(draft, me.id or None, me.id or None, me.actor)
-        if f.get("recurrence", "").strip():
-            try:
-                svc.set_field(task.id, "recurrence", f["recurrence"], me.actor)
-            except ServiceError as exc:
-                return go(f"/tasks/{task.id}", f"Task #{task.id} created, but not its repetition: {exc}")
+        if f.get("info") == "1":
+            svc.set_info(task.id, True, me.actor)
         return go(f"/tasks/{task.id}", f"Task #{task.id} created.")
 
     @app.get("/tasks/{task_id}", response_class=HTMLResponse)
@@ -260,10 +397,18 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
         task = task_or_404(task_id)
         parent = svc.db.get_task(task.parent_id) if task.parent_id else None
         reminders = [(r, svc.describe_reminder(r, task)) for r in svc.db.reminders(task_id)]
+        siblings = svc.db.find_tasks(TaskFilter(statuses=list(OPEN_STATUSES), project_id=task.project_id,
+                                                top_level_only=task.parent_id is None,
+                                                parent_id=task.parent_id))
+        ids = [t.id for t in siblings]
+        idx = ids.index(task_id) if task_id in ids else -1
+        prev_id = ids[idx - 1] if idx > 0 else None
+        next_id = ids[idx + 1] if 0 <= idx < len(ids) - 1 else None
         return render(request, "task.html", task=task, parent=parent, subtasks=svc.db.subtasks(task_id),
                       links=svc.db.links(task_id), attachments=svc.db.attachments(task_id), reminders=reminders,
                       notes=svc.db.notes(task_id), history=svc.db.history(task_id)[-30:],
-                      can_upload=bool(cfg.token and request.state.me.id))
+                      can_upload=bool(cfg.token and request.state.me.id), prev_id=prev_id, next_id=next_id,
+                      owners=svc.db.list_owners())
 
     @app.get("/tasks/{task_id}/edit", response_class=HTMLResponse)
     async def edit_form(request: Request, task_id: int):
@@ -277,7 +422,8 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
             "status": str(int(task.status)), "owner": task.owner or "",
             "deadline": format_date(task.deadline) if task.deadline else "", "project": task.project or "",
             "feature": task.feature or "", "folder": task.folder or "", "tags": " ".join(task.tags),
-            "recurrence": task.recurrence or "", "parent": str(task.parent_id or ""),
+            "recurrence": task.recurrence or "", "parent": str(task.parent_id or ""), "time": task.due_time or "",
+            "info": "1" if task.is_info else "",
         }
 
     @app.post("/tasks/{task_id}/edit", response_class=HTMLResponse)
@@ -288,6 +434,8 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
         for name in EDITABLE_FIELDS:
             if name not in f:
                 continue
+            if name == "status" and task.is_info:
+                continue
             new = f[name].strip()
             if name == "deadline" and new and "-" in new:  # <input type=date> sends YYYY-MM-DD
                 try:
@@ -296,15 +444,20 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
                     pass
             if new != old[name]:
                 changed[name] = new if new else ("none" if name in ("deadline", "feature", "folder", "recurrence",
-                                                                     "parent") else "")
-        if not changed:
+                                                                     "parent", "time") else "")
+        info = f.get("info") == "1"
+        if not changed and info == task.is_info:
             return go(f"/tasks/{task_id}", "Nothing changed.")
-        try:
-            _, spawned = svc.set_fields(task_id, changed, me.actor)
-        except ServiceError as exc:
-            errors = str(exc).replace("Nothing was changed:\n", "").splitlines()
-            return render(request, "task_form.html", status_code=400, task=task, parent=None,
-                          errors=errors, values=f, **choices())
+        spawned = []
+        if changed:
+            try:
+                _, spawned = svc.set_fields(task_id, changed, me.actor)
+            except ServiceError as exc:
+                errors = str(exc).replace("Nothing was changed:\n", "").splitlines()
+                return render(request, "task_form.html", status_code=400, task=task, parent=None,
+                              errors=errors, values=f, **choices())
+        if info != task.is_info:
+            svc.set_info(task_id, info, me.actor)
         extra = f" Next occurrence: #{spawned[0].id}." if spawned else ""
         return go(f"/tasks/{task_id}", "Saved." + extra)
 
@@ -312,23 +465,24 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
     async def set_status(request: Request, task_id: int):
         task_or_404(task_id)
         f = form(request)
+        back = h.safe_back(f.get("back", ""), f"/tasks/{task_id}")
         try:
             status = parse_status(f.get("status", ""))
-        except ParseError as exc:
-            return go(f"/tasks/{task_id}", str(exc))
-        spawned = svc.set_status(task_id, status, request.state.me.actor)
+            svc.last_undo = None
+            spawned = svc.set_status(task_id, status, request.state.me.actor)
+        except (ParseError, ServiceError) as exc:
+            return go(back, f"❗ {exc}")
         msg = f"#{task_id}: {status.label}." + (f" Next occurrence: #{spawned[0].id}." if spawned else "")
-        back = f.get("back", "")
-        return go(back if back.startswith("/") and not back.startswith("//") else f"/tasks/{task_id}", msg)
+        return go(back, msg, svc.last_undo)
 
     @app.post("/tasks/{task_id}/note")
     async def add_note(request: Request, task_id: int):
         task_or_404(task_id)
-        text = form(request).get("text", "").strip()
-        if text:
-            svc.db.add_note(task_id, text[:4000], request.state.me.actor)
-            svc.db.log(task_id, request.state.me.actor, "note added")
-        return go(f"/tasks/{task_id}#notes", "Note added." if text else "Write the note first.")
+        try:
+            mentioned = svc.add_note(task_id, form(request).get("text", ""), request.state.me.actor)
+        except ServiceError as exc:
+            return go(f"/tasks/{task_id}#notes", f"❗ {exc}")
+        return go(f"/tasks/{task_id}#notes", "Note added." + (f" Told: {', '.join(mentioned)}." if mentioned else ""))
 
     @app.post("/tasks/{task_id}/link")
     async def add_link(request: Request, task_id: int):
@@ -379,8 +533,17 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
     @app.post("/tasks/{task_id}/delete")
     async def delete_task(request: Request, task_id: int):
         task = task_or_404(task_id)
-        svc.delete_task(task_id)
-        return go("/tasks", f"Task #{task_id} “{task.title[:60]}” deleted.")
+        undo_id = svc.delete_task(task_id, request.state.me.actor)
+        return go("/tasks", f"Task #{task_id} “{task.title[:60]}” deleted.", undo_id)
+
+    @app.post("/undo/{undo_id}")
+    async def undo(request: Request, undo_id: int):
+        back = h.safe_back(form(request).get("back", ""), "/tasks")
+        try:
+            msg = svc.undo(undo_id, request.state.me.actor)
+        except ServiceError as exc:
+            return go(back, f"❗ {exc}")
+        return go(back, f"↩️ Undone: {msg}.")
 
     # ------------------------------------------------------- files (via Telegram)
     async def bot_api(method: str, **kw) -> dict:
@@ -456,7 +619,8 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
     # ------------------------------------------------------------------ setup
     @app.get("/setup", response_class=HTMLResponse)
     async def setup(request: Request):
-        return render(request, "setup.html", default_owner=cfg.default_owner, **choices())
+        return render(request, "setup.html", default_owner=cfg.default_owner, archived=[
+            p for p in svc.db.list_projects(include_archived=True) if p["archived"]], **choices())
 
     @app.post("/setup/{kind}/{action}")
     async def setup_action(request: Request, kind: str, action: str):
@@ -517,6 +681,17 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
             if action == "rename":
                 old, new = svc.rename_project(p["id"], new)
                 return f"📁 Project '{old}' renamed to '{new}'."
+            if action == "style":
+                color = f.get("color", "")
+                if color not in COLORS:
+                    raise ServiceError("Unknown colour")
+                db.set_project_details(p["id"], color=color, favourite=f.get("favourite") == "1")
+                return f"📁 '{name}' updated."
+            if action in ("archive", "unarchive"):
+                if p["is_default"]:
+                    raise ServiceError("The default project cannot be archived")
+                db.set_project_details(p["id"], archived=action == "archive")
+                return f"📁 Project '{name}' {'archived: hidden from lists, tasks kept' if action == 'archive' else 'back from the archive'}."
             if action == "delete":
                 if p["is_default"]:
                     raise ServiceError("The default project cannot be deleted")
@@ -567,7 +742,9 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
     async def more(request: Request):
         me = request.state.me
         row = svc.db.conn.execute("SELECT digest_enabled FROM chats WHERE chat_id = ?", (me.id,)).fetchone()
-        return render(request, "more.html", stats=svc.stats(), tags=svc.db.all_tags(),
+        owner = h.me_owner(request)
+        goals = [(o["name"], svc.goal_status(o)) for o in svc.db.list_owners() if o["daily_goal"] or o["weekly_goal"]]
+        return render(request, "more.html", stats=svc.stats(), tags=svc.db.all_tags(), goals=goals, owner=owner,
                       digest_on=bool(row and row["digest_enabled"]), digest_time=cfg.digest_time.strftime("%H:%M"))
 
     @app.post("/digest")
@@ -588,4 +765,7 @@ def create_app(cfg: Optional[Config] = None, svc: Optional[TaskService] = None,
     async def healthz():
         return {"ok": True}
 
+    from . import pages
+
+    pages.register(h, build_filter, display_options)
     return app

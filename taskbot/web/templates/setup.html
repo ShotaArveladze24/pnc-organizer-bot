@@ -47,9 +47,16 @@ document.querySelectorAll("form[data-confirm]").forEach(function (f) {
   <table class="list">
     {% for p in projects %}
     <tr class="proj">
-      <td><a href="/tasks?project={{ p.name|urlencode }}"><b>{{ p.name }}</b></a>{% if p.is_default %} <small>default for new tasks</small>{% endif %}</td>
+      <td><i class="dot" style="background:{{ p.color or 'var(--line)' }}"></i> <a href="/tasks?view=all&amp;project={{ p.name|urlencode }}&amp;group=feature"><b>{{ p.name }}</b></a>{% if p.favourite %} ★{% endif %}{% if p.is_default %} <small>default for new tasks</small>{% endif %}</td>
       <td>{{ p.open_tasks }} open</td>
       <td class="right">
+        <form method="post" action="/setup/project/style" class="inline">{{ hidden(csrf) }}<input type="hidden" name="name" value="{{ p.name }}">
+          <select name="color" aria-label="Colour">{% for c in COLORS %}<option value="{{ c }}" {% if (p.color or '') == c %}selected{% endif %}>{{ c or 'no colour' }}</option>{% endfor %}</select>
+          <label class="inlinecheck"><input type="checkbox" name="favourite" value="1" {% if p.favourite %}checked{% endif %}> ★</label>
+          <button class="link">save</button></form>
+        {% if not p.is_default %}
+        <form method="post" action="/setup/project/archive" class="inline">{{ hidden(csrf) }}<input type="hidden" name="name" value="{{ p.name }}"><button class="link">archive</button></form>
+        {% endif %}
         <form method="post" action="/setup/project/rename" class="inline" data-rename="{{ p.name }}">{{ hidden(csrf) }}
           <input type="hidden" name="name" value="{{ p.name }}"><input type="hidden" name="new"><button class="link">rename</button></form>
         {% if not p.is_default %}
@@ -78,6 +85,15 @@ document.querySelectorAll("form[data-confirm]").forEach(function (f) {
     <select name="project">{% for p in projects %}<option>{{ p.name }}</option>{% endfor %}</select>
     <input name="name" placeholder="New feature name" required><button class="btn">Add feature</button></form>
 </section>
+
+{% if archived %}
+<section class="card" id="archived">
+  <h2>🗃 Archived projects <small>hidden from lists and the sidebar; their tasks are kept</small></h2>
+  <ul class="plain">{% for p in archived %}<li>{{ p.name }}
+    <form method="post" action="/setup/project/unarchive" class="inline">{{ hidden(csrf) }}<input type="hidden" name="name" value="{{ p.name }}"><button class="link">bring back</button></form>
+    <a href="/tasks?view=all&amp;project={{ p.name|urlencode }}">tasks</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
 
 <section class="card" id="folder">
   <h2>🗄 Folders</h2>

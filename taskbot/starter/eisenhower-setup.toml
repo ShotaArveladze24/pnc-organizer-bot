@@ -1,0 +1,35 @@
+slug = "eisenhower-setup"
+name = "Eisenhower Routine"
+kind = "setup"
+category = "Setups"
+layout = "list"
+about = "A daily routine around the Eisenhower Matrix, plus one saved filter per quadrant. No labels needed: urgency comes from the deadline and importance from priority 0-1."
+
+[[items]]
+title = "How the matrix works here"
+info = true
+description = "Important = priority p0 or p1. Urgent = due within TASKBOT_URGENT_DAYS days, or overdue. Do first, schedule, delegate, eliminate."
+
+[[items]]
+title = "Morning matrix check"
+date = "tomorrow"
+due_time = "09:00"
+recurrence = "every weekday"
+priority = 2
+subtasks = ["Do first: start the top task", "Schedule: give each important task a date", "Delegate: assign urgent, not important tasks", "Eliminate: cancel what does not matter"]
+
+[[filters]]
+name = "Do first"
+query = "urgent & important"
+
+[[filters]]
+name = "Schedule"
+query = "important & !urgent"
+
+[[filters]]
+name = "Delegate"
+query = "urgent & !important"
+
+[[filters]]
+name = "Eliminate"
+query = "!urgent & !important"

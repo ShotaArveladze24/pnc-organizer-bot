@@ -9,6 +9,7 @@ from typing import Optional, Union
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from . import capture
 from .models import RECURRENCES, Priority, Status
 
 DATE_FMT = "%d/%m/%Y"
@@ -75,7 +76,13 @@ def parse_date(text: str, today: date) -> Optional[date]:
             return date(y, month, day)
         except ValueError as exc:
             raise ParseError(f"Invalid date: {text}") from exc
-    raise ParseError(f"Unrecognized date '{text}'. Use DD/MM/YYYY, today, tomorrow, +3d, monday or none.")
+    value = capture.parse_date_phrase(s, today)
+    if value is capture.NO_DATE:
+        return None
+    if value is not None:
+        return value
+    raise ParseError(f"Unrecognized date '{text}'. Use DD/MM/YYYY, today, tomorrow, +3d, monday, next week, "
+                     "end of month or none.")
 
 
 def add_months(d: date, months: int) -> date:
@@ -89,25 +96,41 @@ def add_months(d: date, months: int) -> date:
     raise ValueError("unreachable")
 
 
-def next_occurrence(d: date, recurrence: str) -> date:
-    if recurrence == "daily":
-        return d + timedelta(days=1)
-    if recurrence == "weekly":
-        return d + timedelta(weeks=1)
-    if recurrence == "monthly":
-        return add_months(d, 1)
-    if recurrence == "yearly":
-        return add_months(d, 12)
-    raise ParseError(f"Unknown recurrence '{recurrence}'")
+def next_occurrence(d: date, recurrence: str, done_on: Optional[date] = None) -> date:
+    try:
+        return capture.next_occurrence(d, recurrence, done_on)
+    except capture.RuleError as exc:
+        raise ParseError(str(exc)) from exc
 
 
 def parse_recurrence(text: str) -> Optional[str]:
+    """daily, weekly, monthly, yearly, or an "every …" rule (see capture.parse_rule); None = no repeat."""
     s = text.strip().lower()
     if s in NO_DATE_WORDS or s in ("off", "stop"):
         return None
     if s in RECURRENCES:
         return s
-    raise ParseError(f"Recurrence must be one of: {', '.join(RECURRENCES)}, none")
+    try:
+        return capture.parse_rule(s)
+    except capture.RuleError as exc:
+        raise ParseError(str(exc)) from exc
+
+
+def parse_time(text: str) -> Optional[str]:
+    """A due time: 15:00, 9:30, 3pm, 9.30am → "HH:MM"; empty or none → None."""
+    s = text.strip().lower().replace(".", ":")
+    if s in NO_DATE_WORDS or s in ("", "notime", "no time"):
+        return None
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", s)
+    if m and (m.group(2) or m.group(3)):
+        h, mi = int(m.group(1)), int(m.group(2) or 0)
+        if m.group(3):
+            if not 1 <= h <= 12:
+                raise ParseError(f"Invalid time '{text}'")
+            h = h % 12 + (12 if m.group(3) == "pm" else 0)
+        if h <= 23 and mi <= 59:
+            return f"{h:02d}:{mi:02d}"
+    raise ParseError(f"Invalid time '{text}'. Use HH:MM (15:00) or 3pm, or 'none'.")
 
 
 # ----------------------------------------------------------------- durations

@@ -1,0 +1,31 @@
+slug = "business-travel"
+name = "Business Travel Packing"
+kind = "project"
+category = "Work"
+layout = "list"
+about = "Preparation and packing for a work trip. Choose the departure day as the start date."
+
+[[items]]
+title = "Book travel and hotel"
+offset_days = -14
+priority = 1
+
+[[items]]
+title = "Prepare documents"
+offset_days = -3
+subtasks = ["ID or passport", "Tickets and booking codes", "Meeting agenda and addresses", "Expense card"]
+
+[[items]]
+title = "Pack"
+offset_days = -1
+subtasks = ["Laptop and chargers", "Adapter", "Clothes for each day", "Toiletries", "Business cards"]
+
+[[items]]
+title = "Set out-of-office reply"
+offset_days = -1
+due_time = "17:00"
+
+[[items]]
+title = "File expenses"
+offset_days = 5
+priority = 2

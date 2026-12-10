@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}Board{% endblock %}
+{% block content %}
+<h1>Board{% if params.project %} · {{ params.project }}{% endif %} <small>drag a card to change its status{% if params.project %} · <a href="/tasks?view=all&amp;project={{ params.project|urlencode }}&amp;group=feature">list</a>{% endif %}</small></h1>
+<form method="get" action="/board" class="row boardfilter">
+  <select name="project"><option value="">All projects</option>{% for p in projects %}<option {% if params.project == p.name %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+  <select name="owner"><option value="">Anyone</option>{% for o in owners %}<option {% if params.owner == o.name %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select>
+  <input name="tag" value="{{ params.tag or '' }}" placeholder="tag">
+  <button class="btn">Show</button>
+</form>
+{% for e in errors %}<div class="flash bad">❗ {{ e }}</div>{% endfor %}
+<div class="board" id="board">
+  {% for st, cards in columns %}
+  <section class="col" data-status="{{ st.value }}">
+    <h2>{{ st.icon }} {{ st.label }} <small>{{ cards|length }}</small></h2>
+    <ul class="cards">
+      {% for t in cards %}
+      <li class="card-t {% if t.deadline and t.deadline < today and not t.is_closed %}lateborder{% endif %}" draggable="true" data-id="{{ t.id }}">
+        <a href="/tasks/{{ t.id }}"><span title="{{ t.priority.label }}">{{ t.priority.icon }}</span> {{ t.title }}</a>
+        <div class="meta">#{{ t.id }}{% if t.deadline %} · <span class="{% if t.deadline < today and not t.is_closed %}late{% elif t.deadline == today %}due{% endif %}">{{ fmt(t.deadline) }}{% if t.due_time %} {{ t.due_time }}{% endif %}</span>{% endif %}{% if t.owner %} · 👤 {{ t.owner }}{% endif %}{% if t.feature %} · 🧩 {{ t.feature }}{% endif %}</div>
+        <noscript><form method="post" action="/tasks/{{ t.id }}/status" class="row">{{ hidden(csrf) }}<input type="hidden" name="back" value="{{ full_url }}">
+          <select name="status">{% for s in BOARD_STATUSES %}<option value="{{ s.value }}" {% if s == st %}selected{% endif %}>{{ s.label }}</option>{% endfor %}</select><button class="btn small">Move</button></form></noscript>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+<p class="hint">Completed and Canceled show the last 14 days. Information items are not on the board.</p>
+{% endblock %}

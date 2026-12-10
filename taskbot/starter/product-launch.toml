@@ -1,0 +1,50 @@
+slug = "product-launch"
+name = "Product Launch"
+kind = "project"
+category = "Product"
+layout = "list"
+about = "Everything to prepare before, on and after launch day. Choose launch day as the start date."
+
+[[features]]
+name = "Prepare"
+[[features]]
+name = "Launch day"
+[[features]]
+name = "After launch"
+
+[[items]]
+title = "Launch plan and owner per channel"
+feature = "Prepare"
+offset_days = -21
+priority = 1
+
+[[items]]
+title = "Materials ready"
+feature = "Prepare"
+offset_days = -7
+priority = 1
+subtasks = ["Announcement text", "Images and video", "Website page", "Answers to common questions"]
+
+[[items]]
+title = "Final go / no-go"
+feature = "Prepare"
+offset_days = -1
+priority = 0
+
+[[items]]
+title = "Publish and announce"
+feature = "Launch day"
+offset_days = 0
+due_time = "09:00"
+priority = 0
+reminders = ["-1h"]
+
+[[items]]
+title = "Watch feedback and fix issues"
+feature = "After launch"
+offset_days = 2
+
+[[items]]
+title = "Launch review with numbers"
+feature = "After launch"
+offset_days = 14

@@ -1,0 +1,43 @@
+slug = "client-management"
+name = "Client Management"
+kind = "project"
+category = "Work"
+layout = "list"
+about = "One place per client: onboarding, regular check-ins, invoices and renewals."
+
+[[features]]
+name = "Onboarding"
+[[features]]
+name = "Ongoing"
+
+[[items]]
+title = "Kick-off call and goals"
+feature = "Onboarding"
+offset_days = 2
+priority = 1
+
+[[items]]
+title = "Contract, contacts and shared folder"
+feature = "Onboarding"
+offset_days = 3
+subtasks = ["Signed contract", "Main contacts", "Shared Drive folder linked to this project"]
+
+[[items]]
+title = "Monthly check-in"
+feature = "Ongoing"
+offset_days = 30
+recurrence = "every month"
+priority = 2
+
+[[items]]
+title = "Send invoice"
+feature = "Ongoing"
+date = "end of month"
+recurrence = "every month"
+priority = 1
+reminders = ["-1d"]
+
+[[items]]
+title = "Renewal conversation"
+feature = "Ongoing"
+offset_days = 330

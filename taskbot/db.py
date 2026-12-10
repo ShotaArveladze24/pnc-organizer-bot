@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -99,7 +101,110 @@ CREATE TABLE IF NOT EXISTS chats (
     digest_enabled INTEGER NOT NULL DEFAULT 0,
     last_digest TEXT
 );
+CREATE TABLE IF NOT EXISTS saved_filters (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL,
+    owner_id INTEGER REFERENCES owners(id) ON DELETE CASCADE,  -- NULL = shared with the team
+    color TEXT,
+    favourite INTEGER NOT NULL DEFAULT 0,
+    position REAL
+);
+CREATE TABLE IF NOT EXISTS templates (
+    id INTEGER PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'project',
+    category TEXT,
+    layout TEXT NOT NULL DEFAULT 'list',
+    source TEXT NOT NULL DEFAULT 'user',
+    body TEXT NOT NULL,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prefs (
+    user_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    task_id INTEGER,
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+);
+CREATE TABLE IF NOT EXISTS undo (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    actor TEXT,
+    kind TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    done_at TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_history_at ON history(at);
 """
+
+# Columns added after the first release: (table, column, definition). Added in place on existing databases.
+MIGRATIONS = (
+    ("tasks", "due_time", "TEXT"),
+    ("tasks", "position", "REAL"),
+    ("tasks", "is_info", "INTEGER NOT NULL DEFAULT 0"),
+    ("tasks", "template_id", "INTEGER"),
+    ("tasks", "deleted_at", "TEXT"),
+    ("projects", "color", "TEXT"),
+    ("projects", "favourite", "INTEGER NOT NULL DEFAULT 0"),
+    ("projects", "archived", "INTEGER NOT NULL DEFAULT 0"),
+    ("owners", "notify_assigned", "INTEGER NOT NULL DEFAULT 1"),
+    ("owners", "notify_completed", "INTEGER NOT NULL DEFAULT 1"),
+    ("owners", "notify_mentions", "INTEGER NOT NULL DEFAULT 1"),
+    ("owners", "notify_status", "INTEGER NOT NULL DEFAULT 0"),
+    ("owners", "quiet_start", "TEXT"),
+    ("owners", "quiet_end", "TEXT"),
+    ("owners", "daily_goal", "INTEGER NOT NULL DEFAULT 0"),
+    ("owners", "weekly_goal", "INTEGER NOT NULL DEFAULT 0"),
+    ("owners", "days_off", "TEXT NOT NULL DEFAULT ''"),
+    ("owners", "vacation", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_feature ON tasks(feature_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_deleted ON tasks(deleted_at);
+"""
+
+# Full-text search over title, description and notes, kept in sync by triggers.
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS tasks_fts USING fts5(title, description, notes, tokenize = 'unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS tasks_fts_ins AFTER INSERT ON tasks BEGIN
+  INSERT INTO tasks_fts(rowid, title, description, notes) VALUES (new.id, new.title, coalesce(new.description, ''), '');
+END;
+CREATE TRIGGER IF NOT EXISTS tasks_fts_upd AFTER UPDATE OF title, description ON tasks BEGIN
+  UPDATE tasks_fts SET title = new.title, description = coalesce(new.description, '') WHERE rowid = new.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tasks_fts_del AFTER DELETE ON tasks BEGIN
+  DELETE FROM tasks_fts WHERE rowid = old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS notes_fts_ins AFTER INSERT ON notes BEGIN
+  UPDATE tasks_fts SET notes = (SELECT group_concat(text, ' ') FROM notes WHERE task_id = new.task_id)
+  WHERE rowid = new.task_id;
+END;
+CREATE TRIGGER IF NOT EXISTS notes_fts_del AFTER DELETE ON notes BEGIN
+  UPDATE tasks_fts SET notes = coalesce((SELECT group_concat(text, ' ') FROM notes WHERE task_id = old.task_id), '')
+  WHERE rowid = old.task_id;
+END;
+"""
+
+ALIVE = "t.deleted_at IS NULL"
 
 TASK_SELECT = """
 SELECT t.*, o.name AS owner_name, p.name AS project_name, f.name AS feature_name,
@@ -112,11 +217,25 @@ LEFT JOIN features f ON f.id = t.feature_id
 LEFT JOIN folders fo ON fo.id = t.folder_id
 """
 
-ORDER_BY_DEADLINE = " ORDER BY t.deadline IS NULL, t.deadline, t.priority, t.id"
+ORDER_BY_DEADLINE = " ORDER BY t.deadline IS NULL, t.deadline, t.due_time IS NULL, t.due_time, t.priority, t.id"
+ORDERS = {
+    "deadline": ORDER_BY_DEADLINE,
+    "priority": " ORDER BY t.priority, t.deadline IS NULL, t.deadline, t.id",
+    "created": " ORDER BY t.created_at DESC, t.id DESC",
+    "title": " ORDER BY t.title COLLATE NOCASE, t.id",
+    "manual": " ORDER BY t.position IS NULL, t.position, t.id",
+    "completed": " ORDER BY t.completed_at DESC, t.id DESC",
+}
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def fts_query(text: str) -> str:
+    """Words of a search box as an FTS5 query: every word must appear, as a word or the start of one."""
+    words = [w for w in re.findall(r"\w+", text or "", re.UNICODE)]
+    return " ".join(f'"{w}"*' for w in words)
 
 
 def _dt(value: Optional[str]) -> Optional[datetime]:
@@ -143,6 +262,12 @@ class TaskFilter:
     top_level_only: bool = False
     text: Optional[str] = None
     limit: Optional[int] = None
+    ids: Optional[Sequence[int]] = None
+    exclude_info: bool = False
+    # Compiled saved-filter clause ("(...)", [params]) from query.py
+    where_sql: Optional[str] = None
+    where_params: Sequence = ()
+    order: str = "deadline"  # a key of ORDERS, or "rank" (best text match first)
 
 
 class Database:
@@ -155,7 +280,54 @@ class Database:
         self.conn.execute("PRAGMA busy_timeout = 5000")
         self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
+        self._migrate()
+        self.conn.executescript(INDEXES)
+        self.has_fts = self._setup_fts()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Add the columns of newer versions to an existing database (never drops or renames)."""
+        existing: dict[str, set[str]] = {}
+        for table, column, definition in MIGRATIONS:
+            if table not in existing:
+                existing[table] = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing[table]:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                existing[table].add(column)
+
+    def _setup_fts(self) -> bool:
+        try:
+            self.conn.executescript(FTS_SCHEMA)
+        except sqlite3.OperationalError:  # SQLite built without FTS5: search falls back to LIKE
+            return False
+        indexed = self.conn.execute("SELECT count(*) FROM tasks_fts").fetchone()[0]
+        total = self.conn.execute("SELECT count(*) FROM tasks").fetchone()[0]
+        if indexed != total:  # first start with FTS, or an index out of step: rebuild it
+            self.conn.execute("DELETE FROM tasks_fts")
+            self.conn.execute(
+                """INSERT INTO tasks_fts(rowid, title, description, notes)
+                   SELECT t.id, t.title, coalesce(t.description, ''),
+                          coalesce((SELECT group_concat(text, ' ') FROM notes n WHERE n.task_id = t.id), '')
+                   FROM tasks t""")
+        return True
+
+    # --------------------------------------------------------------- settings
+    def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.tx() as c:
+            c.execute("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET "
+                      "value = excluded.value", (key, value))
+
+    def get_prefs(self, user_id: int) -> dict[str, str]:
+        return {r[0]: r[1] for r in self.conn.execute("SELECT key, value FROM prefs WHERE user_id = ?", (user_id,))}
+
+    def set_pref(self, user_id: int, key: str, value: str) -> None:
+        with self.tx() as c:
+            c.execute("INSERT INTO prefs(user_id, key, value) VALUES (?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE "
+                      "SET value = excluded.value", (user_id, key, value))
 
     def close(self) -> None:
         self.conn.close()
@@ -202,7 +374,8 @@ class Database:
 
     def owner_task_count(self, name: str) -> int:
         row = self.conn.execute(
-            "SELECT count(*) FROM tasks t JOIN owners o ON o.id = t.owner_id WHERE o.name = ?", (name,)
+            "SELECT count(*) FROM tasks t JOIN owners o ON o.id = t.owner_id WHERE o.name = ? AND t.deleted_at IS NULL",
+            (name,)
         ).fetchone()
         return row[0]
 
@@ -211,11 +384,12 @@ class Database:
             return c.execute("DELETE FROM owners WHERE name = ?", (name,)).rowcount > 0
 
     # --------------------------------------------------------------- projects
-    def list_projects(self) -> list[sqlite3.Row]:
+    def list_projects(self, include_archived: bool = False) -> list[sqlite3.Row]:
         return self.conn.execute(
             """SELECT p.*, (SELECT count(*) FROM tasks t WHERE t.project_id = p.id
-                              AND t.status NOT IN (3, 5)) AS open_tasks
-               FROM projects p ORDER BY p.is_default DESC, p.name"""
+                              AND t.status NOT IN (3, 5) AND t.deleted_at IS NULL AND t.is_info = 0) AS open_tasks
+               FROM projects p WHERE ? OR p.archived = 0
+               ORDER BY p.is_default DESC, p.favourite DESC, p.name""", (int(include_archived),)
         ).fetchall()
 
     def get_project(self, name: str) -> Optional[sqlite3.Row]:
@@ -247,7 +421,8 @@ class Database:
     # --------------------------------------------------------------- features
     def list_features(self, project_id: Optional[int] = None) -> list[sqlite3.Row]:
         sql = """SELECT f.*, p.name AS project_name,
-                   (SELECT count(*) FROM tasks t WHERE t.feature_id = f.id AND t.status NOT IN (3, 5)) AS open_tasks
+                   (SELECT count(*) FROM tasks t WHERE t.feature_id = f.id AND t.status NOT IN (3, 5)
+                    AND t.deleted_at IS NULL) AS open_tasks
                  FROM features f JOIN projects p ON p.id = f.project_id"""
         if project_id is not None:
             return self.conn.execute(sql + " WHERE f.project_id = ? ORDER BY f.name", (project_id,)).fetchall()
@@ -277,7 +452,7 @@ class Database:
     def list_folders(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             """SELECT fo.*, (SELECT count(*) FROM tasks t WHERE t.folder_id = fo.id
-                               AND t.status NOT IN (3, 5)) AS open_tasks
+                               AND t.status NOT IN (3, 5) AND t.deleted_at IS NULL) AS open_tasks
                FROM folders fo ORDER BY fo.name"""
         ).fetchall()
 
@@ -323,6 +498,11 @@ class Database:
             updated_at=_dt(row["updated_at"]),
             completed_at=_dt(row["completed_at"]),
             tags=row["tag_list"].split() if row["tag_list"] else [],
+            due_time=row["due_time"],
+            position=row["position"],
+            is_info=bool(row["is_info"]),
+            template_id=row["template_id"],
+            deleted_at=_dt(row["deleted_at"]),
         )
 
     def create_task(
@@ -341,14 +521,20 @@ class Database:
         recurrence: Optional[str] = None,
         chat_id: Optional[int] = None,
         created_by: Optional[int] = None,
+        due_time: Optional[str] = None,
+        is_info: bool = False,
+        template_id: Optional[int] = None,
+        position: Optional[float] = None,
     ) -> int:
         now = utcnow().isoformat()
         with self.tx() as c:
+            if position is None:
+                position = c.execute("SELECT coalesce(max(position), 0) + 1 FROM tasks").fetchone()[0]
             cur = c.execute(
                 """INSERT INTO tasks (title, description, priority, status, owner_id, deadline, project_id,
                                       feature_id, folder_id, parent_id, recurrence, chat_id, created_by,
-                                      created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      created_at, updated_at, due_time, is_info, template_id, position)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     title,
                     description,
@@ -365,12 +551,17 @@ class Database:
                     created_by,
                     now,
                     now,
+                    due_time,
+                    int(is_info),
+                    template_id,
+                    position,
                 ),
             )
             return cur.lastrowid
 
-    def get_task(self, task_id: int) -> Optional[Task]:
-        row = self.conn.execute(TASK_SELECT + " WHERE t.id = ?", (task_id,)).fetchone()
+    def get_task(self, task_id: int, include_deleted: bool = False) -> Optional[Task]:
+        sql = TASK_SELECT + " WHERE t.id = ?" + ("" if include_deleted else f" AND {ALIVE}")
+        row = self.conn.execute(sql, (task_id,)).fetchone()
         return self._row_to_task(row) if row else None
 
     _UPDATABLE = {
@@ -386,6 +577,10 @@ class Database:
         "parent_id",
         "recurrence",
         "completed_at",
+        "due_time",
+        "is_info",
+        "position",
+        "deleted_at",
     }
 
     def update_task(self, task_id: int, **fields) -> None:
@@ -414,7 +609,15 @@ class Database:
 
     def find_tasks(self, flt: Optional[TaskFilter] = None) -> list[Task]:
         flt = flt or TaskFilter()
-        where, params = [], []
+        where, params = [ALIVE], []
+        if flt.ids is not None:
+            where.append(f"t.id IN ({','.join('?' * len(flt.ids)) or 'NULL'})")
+            params += list(flt.ids)
+        if flt.exclude_info:
+            where.append("t.is_info = 0")
+        if flt.where_sql:
+            where.append(flt.where_sql)
+            params += list(flt.where_params)
         if flt.statuses is not None:
             where.append(f"t.status IN ({','.join('?' * len(flt.statuses))})")
             params += [int(s) for s in flt.statuses]
@@ -451,17 +654,27 @@ class Database:
             params.append(flt.parent_id)
         elif flt.top_level_only:
             where.append("t.parent_id IS NULL")
+        rank = False
         if flt.text:
-            where.append(
-                "(t.title LIKE ? OR t.description LIKE ? OR EXISTS "
-                "(SELECT 1 FROM notes n WHERE n.task_id = t.id AND n.text LIKE ?))"
-            )
-            like = f"%{flt.text}%"
-            params += [like, like, like]
+            fts = fts_query(flt.text) if self.has_fts else ""
+            if fts:
+                where.append("t.id IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?)")
+                params.append(fts)
+                rank = flt.order == "rank"
+            else:
+                where.append(
+                    "(t.title LIKE ? OR t.description LIKE ? OR EXISTS "
+                    "(SELECT 1 FROM notes n WHERE n.task_id = t.id AND n.text LIKE ?))"
+                )
+                like = f"%{flt.text}%"
+                params += [like, like, like]
         sql = TASK_SELECT
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += ORDER_BY_DEADLINE
+        if rank:
+            sql += " LEFT JOIN (SELECT rowid AS fid, bm25(tasks_fts) AS score FROM tasks_fts WHERE tasks_fts MATCH ?) " \
+                   "r ON r.fid = t.id"
+            params.insert(0, fts)
+        sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY r.score, t.id" if rank else ORDERS.get(flt.order, ORDER_BY_DEADLINE)
         if flt.limit:
             sql += f" LIMIT {int(flt.limit)}"
         return [self._row_to_task(r) for r in self.conn.execute(sql, params).fetchall()]
@@ -471,8 +684,8 @@ class Database:
 
     def deadline_counts(self, start: date, end: date, statuses: Sequence[Status]) -> dict[date, int]:
         rows = self.conn.execute(
-            f"""SELECT deadline, count(*) FROM tasks WHERE deadline BETWEEN ? AND ?
-                AND status IN ({','.join('?' * len(statuses))}) GROUP BY deadline""",
+            f"""SELECT deadline, count(*) FROM tasks WHERE deadline BETWEEN ? AND ? AND deleted_at IS NULL
+                AND is_info = 0 AND status IN ({','.join('?' * len(statuses))}) GROUP BY deadline""",
             (start.isoformat(), end.isoformat(), *[int(s) for s in statuses]),
         ).fetchall()
         return {date.fromisoformat(r[0]): r[1] for r in rows}
@@ -498,7 +711,7 @@ class Database:
     def all_tags(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             """SELECT tt.tag, count(*) AS n FROM task_tags tt JOIN tasks t ON t.id = tt.task_id
-               WHERE t.status NOT IN (3, 5) GROUP BY tt.tag ORDER BY tt.tag"""
+               WHERE t.status NOT IN (3, 5) AND t.deleted_at IS NULL GROUP BY tt.tag ORDER BY tt.tag"""
         ).fetchall()
 
     # ------------------------------------------------------------------ links
@@ -575,7 +788,7 @@ class Database:
     def pending_reminders(self) -> list[Reminder]:
         rows = self.conn.execute(
             """SELECT r.* FROM reminders r JOIN tasks t ON t.id = r.task_id
-               WHERE r.sent_at IS NULL AND t.status NOT IN (3, 5)"""
+               WHERE r.sent_at IS NULL AND t.status NOT IN (3, 5) AND t.deleted_at IS NULL"""
         ).fetchall()
         return [self._row_to_reminder(r) for r in rows]
 
@@ -635,3 +848,173 @@ class Database:
     def mark_digest_sent(self, chat_id: int, day: date) -> None:
         with self.tx() as c:
             c.execute("UPDATE chats SET last_digest = ? WHERE chat_id = ?", (day.isoformat(), chat_id))
+
+    # -------------------------------------------------------- project details
+    def set_project_details(self, project_id: int, *, color: Optional[str] = None, favourite: Optional[bool] = None,
+                            archived: Optional[bool] = None) -> None:
+        sets, vals = [], []
+        for col, val in (("color", color), ("favourite", favourite), ("archived", archived)):
+            if val is not None:
+                sets.append(f"{col} = ?")
+                vals.append(int(val) if isinstance(val, bool) else (val or None))
+        if sets:
+            with self.tx() as c:
+                c.execute(f"UPDATE projects SET {', '.join(sets)} WHERE id = ?", (*vals, project_id))
+
+    # ------------------------------------------------- owners: notifications/goals
+    OWNER_SETTINGS = ("notify_assigned", "notify_completed", "notify_mentions", "notify_status", "quiet_start",
+                      "quiet_end", "daily_goal", "weekly_goal", "days_off", "vacation")
+
+    def set_owner_settings(self, owner_id: int, **values) -> None:
+        bad = set(values) - set(self.OWNER_SETTINGS)
+        if bad:
+            raise ValueError(f"Unknown owner settings: {bad}")
+        if values:
+            with self.tx() as c:
+                c.execute(f"UPDATE owners SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
+                          (*values.values(), owner_id))
+
+    def owner_by_user(self, telegram_user_id: Optional[int]) -> Optional[sqlite3.Row]:
+        if not telegram_user_id:
+            return None
+        return self.conn.execute("SELECT * FROM owners WHERE telegram_user_id = ? ORDER BY id LIMIT 1",
+                                 (telegram_user_id,)).fetchone()
+
+    # ------------------------------------------------------------ soft delete
+    def soft_delete(self, ids: Sequence[int], at: Optional[datetime] = None) -> None:
+        when = (at or utcnow()).astimezone(timezone.utc).isoformat()
+        with self.tx() as c:
+            c.executemany("UPDATE tasks SET deleted_at = ? WHERE id = ?", [(when, i) for i in ids])
+
+    def restore(self, ids: Sequence[int]) -> None:
+        with self.tx() as c:
+            c.executemany("UPDATE tasks SET deleted_at = NULL WHERE id = ?", [(i,) for i in ids])
+
+    def purge_deleted(self, before: datetime) -> int:
+        """Delete for good the tasks deleted before `before` (kept until then so they can be undone)."""
+        with self.tx() as c:
+            return c.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+                             (before.astimezone(timezone.utc).isoformat(),)).rowcount
+
+    def set_positions(self, ordered_ids: Sequence[int]) -> None:
+        with self.tx() as c:
+            c.executemany("UPDATE tasks SET position = ? WHERE id = ?",
+                          [(float(i + 1), tid) for i, tid in enumerate(ordered_ids)])
+
+    # ---------------------------------------------------------- saved filters
+    def list_filters(self, owner_id: Optional[int] = None) -> list[sqlite3.Row]:
+        """Shared filters plus the personal ones of `owner_id`."""
+        return self.conn.execute(
+            """SELECT sf.*, o.name AS owner_name FROM saved_filters sf LEFT JOIN owners o ON o.id = sf.owner_id
+               WHERE sf.owner_id IS NULL OR sf.owner_id = ?
+               ORDER BY sf.favourite DESC, sf.position IS NULL, sf.position, sf.name""", (owner_id or -1,)).fetchall()
+
+    def get_filter(self, filter_id: int) -> Optional[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM saved_filters WHERE id = ?", (filter_id,)).fetchone()
+
+    def find_filter(self, name: str, owner_id: Optional[int] = None) -> Optional[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM saved_filters WHERE name = ? COLLATE NOCASE AND (owner_id IS NULL OR owner_id = ?) "
+            "ORDER BY owner_id IS NULL LIMIT 1", (name, owner_id or -1)).fetchone()
+
+    def save_filter(self, name: str, query: str, owner_id: Optional[int] = None, color: Optional[str] = None,
+                    favourite: bool = False, filter_id: Optional[int] = None) -> int:
+        with self.tx() as c:
+            if filter_id:
+                c.execute("UPDATE saved_filters SET name = ?, query = ?, owner_id = ?, color = ?, favourite = ? "
+                          "WHERE id = ?", (name, query, owner_id, color, int(favourite), filter_id))
+                return filter_id
+            pos = c.execute("SELECT coalesce(max(position), 0) + 1 FROM saved_filters").fetchone()[0]
+            return c.execute("INSERT INTO saved_filters(name, query, owner_id, color, favourite, position) "
+                             "VALUES (?, ?, ?, ?, ?, ?)", (name, query, owner_id, color, int(favourite), pos)).lastrowid
+
+    def delete_filter(self, filter_id: int) -> bool:
+        with self.tx() as c:
+            return c.execute("DELETE FROM saved_filters WHERE id = ?", (filter_id,)).rowcount > 0
+
+    # -------------------------------------------------------------- templates
+    def list_templates(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM templates ORDER BY category, name").fetchall()
+
+    def get_template(self, slug: str) -> Optional[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM templates WHERE slug = ?", (slug,)).fetchone()
+
+    def save_template(self, slug: str, name: str, kind: str, category: str, layout: str, body: dict,
+                      created_by: Optional[str]) -> int:
+        with self.tx() as c:
+            return c.execute(
+                """INSERT INTO templates(slug, name, kind, category, layout, source, body, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, 'user', ?, ?, ?)""",
+                (slug, name, kind, category, layout, json.dumps(body), created_by, utcnow().isoformat())).lastrowid
+
+    def delete_template(self, slug: str) -> bool:
+        with self.tx() as c:
+            return c.execute("DELETE FROM templates WHERE slug = ?", (slug,)).rowcount > 0
+
+    # ---------------------------------------------------------- notifications
+    def queue_notification(self, chat_id: int, text: str, task_id: Optional[int] = None) -> int:
+        with self.tx() as c:
+            return c.execute("INSERT INTO notifications(chat_id, text, task_id, created_at) VALUES (?, ?, ?, ?)",
+                             (chat_id, text, task_id, utcnow().isoformat())).lastrowid
+
+    def pending_notifications(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM notifications WHERE sent_at IS NULL ORDER BY id").fetchall()
+
+    def mark_notification_sent(self, notification_id: int) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE notifications SET sent_at = ? WHERE id = ?", (utcnow().isoformat(), notification_id))
+
+    # ------------------------------------------------------------------- undo
+    def add_undo(self, kind: str, task_id: int, data: dict, actor: Optional[str]) -> int:
+        with self.tx() as c:
+            return c.execute("INSERT INTO undo(at, actor, kind, task_id, data) VALUES (?, ?, ?, ?, ?)",
+                             (utcnow().isoformat(), actor, kind, task_id, json.dumps(data))).lastrowid
+
+    def get_undo(self, undo_id: int) -> Optional[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM undo WHERE id = ?", (undo_id,)).fetchone()
+
+    def last_undo(self, actor: str) -> Optional[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM undo WHERE actor = ? AND done_at IS NULL ORDER BY id DESC LIMIT 1",
+                                 (actor,)).fetchone()
+
+    def mark_undone(self, undo_id: int) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE undo SET done_at = ? WHERE id = ?", (utcnow().isoformat(), undo_id))
+
+    # --------------------------------------------------------------- activity
+    def activity(self, *, actor: Optional[str] = None, project_id: Optional[int] = None,
+                 action: Optional[str] = None, since: Optional[datetime] = None, until: Optional[datetime] = None,
+                 limit: int = 200) -> list[sqlite3.Row]:
+        where, params = [], []
+        if actor:
+            where.append("h.actor LIKE ?")
+            params.append(f"{actor}%")
+        if project_id:
+            where.append("t.project_id = ?")
+            params.append(project_id)
+        if action:
+            where.append("h.action LIKE ?")
+            params.append(f"{action}%")
+        if since:
+            where.append("h.at >= ?")
+            params.append(since.isoformat())
+        if until:
+            where.append("h.at < ?")
+            params.append(until.isoformat())
+        sql = """SELECT h.*, t.title, t.deleted_at, p.name AS project_name FROM history h
+                 JOIN tasks t ON t.id = h.task_id LEFT JOIN projects p ON p.id = t.project_id"""
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += f" ORDER BY h.id DESC LIMIT {int(limit)}"
+        return self.conn.execute(sql, params).fetchall()
+
+    def activity_actors(self) -> list[str]:
+        rows = self.conn.execute("SELECT DISTINCT actor FROM history WHERE actor IS NOT NULL ORDER BY actor")
+        return [r[0] for r in rows]
+
+    def completions(self, owner_id: int, since: datetime) -> list[datetime]:
+        """Completion times of the owner's tasks since `since` (for goals and streaks)."""
+        rows = self.conn.execute(
+            "SELECT completed_at FROM tasks WHERE owner_id = ? AND status = 5 AND completed_at >= ? "
+            "AND deleted_at IS NULL AND is_info = 0", (owner_id, since.isoformat()))
+        return [datetime.fromisoformat(r[0]) for r in rows]

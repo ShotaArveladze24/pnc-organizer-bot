@@ -1,0 +1,49 @@
+slug = "feature-building"
+name = "Feature Building"
+kind = "project"
+category = "Development"
+layout = "list"
+about = "A checklist from specification to launch for one software feature."
+
+[[features]]
+name = "Spec"
+[[features]]
+name = "Build"
+[[features]]
+name = "Ship"
+
+[[items]]
+title = "Write the specification"
+feature = "Spec"
+offset_days = 2
+priority = 1
+subtasks = ["Problem and users", "Scope and non-goals", "Acceptance criteria"]
+
+[[items]]
+title = "Design review"
+feature = "Spec"
+offset_days = 4
+
+[[items]]
+title = "Implement"
+feature = "Build"
+offset_days = 12
+priority = 1
+subtasks = ["Data model", "Logic", "User interface", "Tests"]
+
+[[items]]
+title = "Code review and fixes"
+feature = "Build"
+offset_days = 14
+
+[[items]]
+title = "Release"
+feature = "Ship"
+offset_days = 16
+priority = 0
+subtasks = ["Release notes", "Deploy", "Check in production"]
+
+[[items]]
+title = "Collect feedback after release"
+feature = "Ship"
+offset_days = 23

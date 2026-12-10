@@ -1,0 +1,53 @@
+slug = "event-planning"
+name = "Event Planning"
+kind = "project"
+category = "Work"
+layout = "list"
+about = "Organise an event step by step. Choose the event day as the start date."
+
+[[features]]
+name = "Plan"
+[[features]]
+name = "Promote"
+[[features]]
+name = "Run"
+
+[[items]]
+title = "Goal, audience, budget and date"
+feature = "Plan"
+offset_days = -45
+priority = 1
+
+[[items]]
+title = "Book the venue"
+feature = "Plan"
+offset_days = -40
+priority = 0
+
+[[items]]
+title = "Speakers and programme"
+feature = "Plan"
+offset_days = -30
+
+[[items]]
+title = "Invitations and registration page"
+feature = "Promote"
+offset_days = -28
+
+[[items]]
+title = "Reminder to attendees"
+feature = "Promote"
+offset_days = -2
+
+[[items]]
+title = "Event day"
+feature = "Run"
+offset_days = 0
+due_time = "09:00"
+priority = 0
+subtasks = ["Room set-up", "Welcome desk", "Photos", "Clean-up"]
+
+[[items]]
+title = "Thank-you message and feedback survey"
+feature = "Run"
+offset_days = 1

@@ -1,0 +1,41 @@
+slug = "feature-planning"
+name = "Feature Planning"
+kind = "project"
+category = "Product"
+layout = "list"
+about = "Take a product idea from set-up through prototype to release decision."
+
+[[features]]
+name = "Set-up"
+[[features]]
+name = "Prototype"
+[[features]]
+name = "Release"
+
+[[items]]
+title = "Describe the problem and who has it"
+feature = "Set-up"
+offset_days = 1
+priority = 1
+
+[[items]]
+title = "Talk to 3 users"
+feature = "Set-up"
+offset_days = 5
+
+[[items]]
+title = "Sketch the solution"
+feature = "Prototype"
+offset_days = 8
+
+[[items]]
+title = "Test the prototype with users"
+feature = "Prototype"
+offset_days = 12
+priority = 2
+
+[[items]]
+title = "Go / no-go decision"
+feature = "Release"
+offset_days = 14
+priority = 1

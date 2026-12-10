@@ -2,31 +2,31 @@
 {% from "_macros.html" import task_row, hidden %}
 {% block title %}#{{ task.id }} {{ task.title }}{% endblock %}
 {% block content %}
-<div class="card">
-  <h1><span title="{{ task.priority.label }}">{{ task.priority.icon }}</span> #{{ task.id }} {{ task.title }}</h1>
+<div class="card" data-task="{{ task.id }}" {% if not task.is_closed and not task.is_info %}data-completable="1"{% endif %}>
+  <h1><span title="{{ task.priority.label }}">{{ 'ℹ️' if task.is_info else task.priority.icon }}</span> #{{ task.id }} {{ task.title }}</h1>
   {% if parent %}<p class="hint">Subtask of <a href="/tasks/{{ parent.id }}">#{{ parent.id }} {{ parent.title }}</a></p>{% endif %}
   <dl class="fields">
-    <dt>Status</dt><dd>{{ task.status.icon }} {{ task.status.label }}</dd>
+    {% if task.is_info %}<dt>Kind</dt><dd>ℹ️ Information item (no status)</dd>{% else %}<dt>Status</dt><dd>{{ task.status.icon }} {{ task.status.label }}</dd>{% endif %}
     <dt>Priority</dt><dd>{{ task.priority.label }}</dd>
-    <dt>Deadline</dt><dd class="{% if task.deadline and task.deadline < today and not task.is_closed %}late{% endif %}">{{ badge(task, today) }}</dd>
+    <dt>Deadline</dt><dd class="{% if task.deadline and task.deadline < today and not task.is_closed %}late{% endif %}">{{ badge(task, today) }}{% if task.due_time %} at {{ task.due_time }}{% endif %}</dd>
     <dt>Owner</dt><dd>{{ task.owner or "—" }}</dd>
     <dt>Project</dt><dd><a href="/tasks?project={{ (task.project or '')|urlencode }}">{{ task.project or "—" }}</a>{% if task.feature %} / {{ task.feature }}{% endif %}</dd>
     <dt>Folder</dt><dd>{{ task.folder or "—" }}</dd>
     <dt>Tags</dt><dd>{% for tag in task.tags %}<a class="tag" href="/tasks?tag={{ tag|urlencode }}">#{{ tag }}</a> {% else %}—{% endfor %}</dd>
-    <dt>Repeats</dt><dd>{{ task.recurrence or "no" }}</dd>
+    <dt>Repeats</dt><dd>{{ describe_rule(task.recurrence) if task.recurrence else "no" }}</dd>
     {% if task.description %}<dt>Description</dt><dd class="desc">{{ task.description }}</dd>{% endif %}
     <dt>Created</dt><dd>{{ task.created_at.strftime('%d/%m/%Y') if task.created_at else "—" }}{% if task.completed_at %} · completed {{ task.completed_at.strftime('%d/%m/%Y') }}{% endif %}</dd>
   </dl>
   <div class="bar">
     <a class="btn primary" href="/tasks/{{ task.id }}/edit">✏️ Edit</a>
     {% for s, label in [(5, '✅ Done'), (1, '▶️ Start'), (2, '⏸ Postpone'), (4, '👥 Waiting'), (0, '⏳ To start')] %}
-      {% if task.status.value != s %}
+      {% if task.status.value != s and not task.is_info %}
       <form method="post" action="/tasks/{{ task.id }}/status" class="inline">{{ hidden(csrf) }}
         <input type="hidden" name="status" value="{{ s }}"><button class="btn">{{ label }}</button></form>
       {% endif %}
     {% endfor %}
     <form method="post" action="/tasks/{{ task.id }}/delete" class="inline"
-          onsubmit="return confirm('Delete task #{{ task.id }} and its subtasks, notes, links and reminders? This cannot be undone.')">{{ hidden(csrf) }}
+          onsubmit="return confirm('Delete task #{{ task.id }} and its subtasks? You can undo it right after, or restore it within 30 days with /undo.')">{{ hidden(csrf) }}
       <button class="btn danger">🗑 Delete</button></form>
   </div>
 </div>
@@ -94,7 +94,7 @@
   {% else %}<li class="empty">No notes.</li>{% endfor %}
   </ul>
   <form method="post" action="/tasks/{{ task.id }}/note" class="col">{{ hidden(csrf) }}
-    <textarea name="text" rows="2" placeholder="Write a note" required></textarea><button class="btn">Add note</button>
+    <textarea name="text" rows="2" placeholder="Write a note. @Name tells that owner in Telegram." required></textarea><button class="btn">Add note</button>
   </form>
 </section>
 

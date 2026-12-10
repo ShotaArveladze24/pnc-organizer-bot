@@ -14,6 +14,8 @@ Callback data (max 64 bytes):
   cal:<yyyy>:<mm>             calendar month
   cald:<yyyy-mm-dd>           tasks of a day
   rn:<pj|ft|fo>:<id>          rename a project / feature / folder (asks for the new name)
+  u:<undo id>                 undo a completion, status change, move or deletion
+  fl:<filter id>              run a saved filter
   noop                        does nothing
 """
 
@@ -29,7 +31,7 @@ from .db import Database
 from .models import Priority, Status, Task
 
 CHOICE_FIELDS = ("priority", "status", "owner", "project", "feature", "folder")
-TEXT_FIELDS = ("title", "deadline", "tags", "description", "recurrence", "parent")
+TEXT_FIELDS = ("title", "deadline", "time", "tags", "description", "recurrence", "parent")
 
 
 def _rows(buttons: list[B], per_row: int) -> list[list[B]]:
@@ -68,12 +70,14 @@ def open_tasks_keyboard(tasks: list[Task], limit: int = 24) -> InlineKeyboardMar
     return InlineKeyboardMarkup(_rows(buttons, 6))
 
 
-def task_edit_menu(task_id: int) -> InlineKeyboardMarkup:
-    fields = ["title", "priority", "status", "owner", "deadline", "project", "feature", "folder", "tags",
+def task_edit_menu(task_id: int, undo_id: int | None = None) -> InlineKeyboardMarkup:
+    fields = ["title", "priority", "status", "owner", "deadline", "time", "project", "feature", "folder", "tags",
               "description", "recurrence", "parent"]
     buttons = [B(f.capitalize() if f != "recurrence" else "Repeat", callback_data=f"tf:{task_id}:{f}") for f in fields]
     rows = _rows(buttons, 3)
     rows.append([B("📝 Several fields at once", callback_data=f"tf:{task_id}:multi")])
+    if undo_id:
+        rows.append([B("↩️ Undo the status change", callback_data=f"u:{undo_id}")])
     rows.append([B("✅ Done editing", callback_data=f"t:{task_id}")])
     return InlineKeyboardMarkup(rows)
 
@@ -95,9 +99,9 @@ def draft_actions(did: str) -> InlineKeyboardMarkup:
 
 
 def draft_edit_menu(did: str) -> InlineKeyboardMarkup:
-    fields = ["title", "priority", "owner", "deadline", "status", "project", "feature", "folder", "tags",
-              "description"]
-    rows = _rows([B(f.capitalize(), callback_data=f"df:{did}:{f}") for f in fields], 3)
+    fields = ["title", "priority", "owner", "deadline", "time", "status", "project", "feature", "folder", "tags",
+              "description", "recurrence"]
+    rows = _rows([B(f.capitalize() if f != "recurrence" else "Repeat", callback_data=f"df:{did}:{f}") for f in fields], 3)
     rows.append([B("✅ Create", callback_data=f"dc:{did}"), B("❌ Cancel", callback_data=f"dx:{did}")])
     return InlineKeyboardMarkup(rows)
 
@@ -170,3 +174,18 @@ def confirm_delete(task_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [[B("⚠️ Yes, delete", callback_data=f"ta:{task_id}:delok"), B("Cancel", callback_data=f"t:{task_id}")]]
     )
+
+
+def undo_button(undo_id: int | None, task_id: int | None = None) -> InlineKeyboardMarkup | None:
+    row = []
+    if undo_id:
+        row.append(B("↩️ Undo", callback_data=f"u:{undo_id}"))
+    if task_id:
+        row.append(B(f"#{task_id}", callback_data=f"t:{task_id}"))
+    return InlineKeyboardMarkup([row]) if row else None
+
+
+def filters_keyboard(rows) -> InlineKeyboardMarkup | None:
+    if not rows:
+        return None
+    return InlineKeyboardMarkup(_rows([B(r["name"][:30], callback_data=f"fl:{r['id']}") for r in rows], 2))

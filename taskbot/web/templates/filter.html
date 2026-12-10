@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_row, display %}
+{% block title %}{{ fl.name }}{% endblock %}
+{% block content %}
+<h1>{% if fl.color %}<i class="dot big" style="background:{{ fl.color }}"></i> {% endif %}{{ fl.name }} <small><code>{{ fl.query }}</code> · <a href="/filters">edit filters</a></small></h1>
+{% if error %}<div class="flash bad">❗ {{ error }}</div>{% endif %}
+{{ display(group, sort, '/filters/' ~ fl.id, {}) }}
+{% for label, groups, n in lists %}
+<section class="{% if lists|length > 1 %}card{% endif %}">
+  {% if lists|length > 1 %}<h2>{{ label }} <small>{{ n }}</small></h2>{% endif %}
+  {% for glabel, items in groups %}
+    {% if glabel %}<h3 class="group">{{ glabel }} <small>{{ items|length }}</small></h3>{% endif %}
+    <ul class="tasks">{% for t in items %}{{ task_row(t, csrf, today, '/filters/' ~ fl.id) }}{% endfor %}</ul>
+  {% endfor %}
+  {% if not n %}<p class="empty">Nothing matches.</p>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,15 @@
+slug = "work-shutdown"
+name = "Work Shutdown Ritual"
+kind = "project"
+category = "Routines"
+layout = "list"
+about = "A short end-of-day routine to close work cleanly and know where to start tomorrow."
+
+[[items]]
+title = "Shutdown ritual"
+date = "today"
+due_time = "17:30"
+recurrence = "every weekday"
+priority = 2
+reminders = ["-15m"]
+subtasks = ["Capture loose ends as tasks", "Check tomorrow's tasks", "Reply to anything urgent", "Pick tomorrow's first task"]

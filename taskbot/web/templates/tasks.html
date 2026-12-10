@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import task_row %}
+{% from "_macros.html" import task_row, display, bulkbar %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
 <div class="views">
@@ -13,7 +13,7 @@
   <form method="get" action="/tasks" class="grid">
     <input type="hidden" name="view" value="{{ view }}">
     {% if params.day %}<input type="hidden" name="day" value="{{ params.day }}">{% endif %}
-    <label>Text <input name="q" value="{{ params.q or '' }}" placeholder="words in title or description"></label>
+    <label>Text <input name="q" id="searchbox" value="{{ params.q or '' }}" placeholder="words in title, description or notes"></label>
     <label>Owner <select name="owner"><option value="">any</option>
       {% for o in owners %}<option {% if params.owner == o.name %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
     <label>Project <select name="project"><option value="">any</option>
@@ -32,13 +32,21 @@
   </form>
 </details>
 
-<h1>{{ title }} <small>{{ tasks|length }} task{{ '' if tasks|length == 1 else 's' }} · by deadline</small></h1>
+<h1>{% if project and project.color %}<i class="dot big" style="background:{{ project.color }}"></i> {% endif %}{{ title }} <small>{{ count }} task{{ '' if count == 1 else 's' }}</small>
+  {% if project %}<a class="btn small" href="/board?project={{ project.name|urlencode }}">🧱 Board</a>{% endif %}</h1>
 {% for e in errors %}<div class="flash bad">❗ {{ e }}</div>{% endfor %}
-{% if tasks %}
-<ul class="tasks">
-  {% for t in tasks %}{{ task_row(t, csrf, today, path ~ ('?' ~ query if query else '')) }}{% endfor %}
-</ul>
+{{ display(group, sort, '/tasks', keep) }}
+{% set back = path ~ ('?' ~ query if query else '') %}
+{% if count %}
+{{ bulkbar(csrf, back, owners, projects) }}
+{% for label, items in groups %}
+  {% if label %}<h2 class="group">{{ label }} <small>{{ items|length }}</small>
+    {% if group == 'feature' and project %}<a class="btn small" href="/tasks/new?project={{ project.name|urlencode }}">＋</a>{% endif %}</h2>{% endif %}
+  <ul class="tasks {% if sort == 'manual' %}sortable{% endif %}">
+    {% for t in items %}{{ task_row(t, csrf, today, back, select=True, drag=(sort == 'manual')) }}{% endfor %}
+  </ul>
+{% endfor %}
 {% else %}
-<p class="empty">No tasks here. <a href="/tasks/new">Create one</a>.</p>
+<p class="empty">No tasks here. Use quick add above, or <a href="/tasks/new{% if project %}?project={{ project.name|urlencode }}{% endif %}">create one with all fields</a>.</p>
 {% endif %}
 {% endblock %}

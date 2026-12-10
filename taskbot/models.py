@@ -58,7 +58,11 @@ OPEN_STATUSES = (Status.TO_START, Status.IN_PROGRESS, Status.POSTPONED, Status.W
 CLOSED_STATUSES = (Status.COMPLETED, Status.CANCELED)
 HIGH_PRIORITIES = (Priority.CRITICAL, Priority.HIGH)
 
-RECURRENCES = ("daily", "weekly", "monthly", "yearly")
+RECURRENCES = ("daily", "weekly", "monthly", "yearly")  # simple values; capture.py adds "every ..." rules
+
+# Board columns: one per status, in workflow order
+BOARD_STATUSES = (Status.TO_START, Status.IN_PROGRESS, Status.WAITING_FOR_OTHER, Status.POSTPONED,
+                  Status.SUSPENDED, Status.COMPLETED, Status.CANCELED)
 
 
 @dataclass
@@ -84,6 +88,11 @@ class Task:
     updated_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     tags: list[str] = field(default_factory=list)
+    due_time: Optional[str] = None  # "HH:MM", optional time on the deadline day
+    position: Optional[float] = None  # manual order
+    is_info: bool = False  # information only: no status, left out of stats and digest
+    template_id: Optional[int] = None
+    deleted_at: Optional[datetime] = None  # deleted, kept for a while so it can be undone
 
     @property
     def is_closed(self) -> bool:

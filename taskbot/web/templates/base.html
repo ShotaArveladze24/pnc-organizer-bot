@@ -1,31 +1,70 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ prefs.get('theme', 'auto') }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf }}">
 <title>{% block title %}PNC Organizer{% endblock %} · PNC Organizer</title>
-<link rel="stylesheet" href="/static/style.css?v=1">
+<link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
 </head>
 <body>
+<input type="checkbox" id="navtoggle" class="navtoggle" aria-label="Show the menu">
 <header class="top">
-  <a class="brand" href="/tasks">🗂 PNC Organizer</a>
-  <nav>
-    <a href="/tasks" {% if path.startswith('/tasks') and path != '/tasks/new' %}class="on"{% endif %}>Tasks</a>
-    <a href="/matrix" {% if path == '/matrix' %}class="on"{% endif %}>Matrix</a>
-    <a href="/calendar" {% if path == '/calendar' %}class="on"{% endif %}>Calendar</a>
-    <a href="/setup" {% if path == '/setup' %}class="on"{% endif %}>Setup</a>
-    <a href="/more" {% if path == '/more' %}class="on"{% endif %}>More</a>
-    <a class="new" href="/tasks/new">＋ New task</a>
-  </nav>
+  <label for="navtoggle" class="burger" title="Menu">☰</label>
+  <a class="brand" href="/">🗂 PNC Organizer</a>
+  <form method="post" action="/quick" class="quickadd" id="quickadd" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ full_url }}">
+    <input name="text" id="quicktext" placeholder="Quick add: Call Anna tomorrow 15:00 p1 #client >Website every! 2 weeks  (press q)" maxlength="1000">
+    <button class="btn primary" title="Add the task">＋</button>
+    <div class="parsed" id="parsed" hidden></div>
+  </form>
   <div class="who">
+    <a href="#" id="findbtn" title="Quick Find (Ctrl+K)">🔎 <kbd>Ctrl K</kbd></a>
     <span>{{ me.name or "Admin" }}</span>
     <a href="/hub" title="Switch app">🔀 Apps</a>
     <a href="/hub/logout">Log out</a>
   </div>
 </header>
+<div class="shell">
+<nav class="side">
+  {% set q = full_url %}
+  <a href="/tasks?view=today" {% if q.startswith('/tasks?view=today') %}class="on"{% endif %}>📅 Today</a>
+  <a href="/upcoming" {% if path == '/upcoming' %}class="on"{% endif %}>🗓 Upcoming</a>
+  <a href="/tasks?view=open" {% if q == '/tasks' or q.startswith('/tasks?view=open') %}class="on"{% endif %}>📥 Open tasks</a>
+  <a href="/board" {% if path == '/board' %}class="on"{% endif %}>🧱 Board</a>
+  <a href="/matrix" {% if path == '/matrix' %}class="on"{% endif %}>⊞ Matrix</a>
+  <a href="/calendar" {% if path == '/calendar' %}class="on"{% endif %}>📆 Calendar</a>
+  <a href="/tasks/new" {% if path == '/tasks/new' %}class="on"{% endif %}>＋ New task</a>
+
+  <h3><a href="/filters">Filters</a></h3>
+  {% for f in nav_filters %}{% if f.favourite or loop.index <= 6 %}
+  <a href="/filters/{{ f.id }}" {% if path == '/filters/' ~ f.id %}class="on"{% endif %}>{% if f.color %}<i class="dot" style="background:{{ f.color }}"></i>{% else %}⚲{% endif %} {{ f.name }}{% if f.owner_id %} <small>(mine)</small>{% endif %}</a>
+  {% endif %}{% endfor %}
+
+  <h3><a href="/setup#project">Projects</a></h3>
+  {% for p in nav_projects %}
+  <a href="/tasks?view=all&amp;project={{ p.name|urlencode }}&amp;group=feature" {% if params is defined and params.project == p.name %}class="on"{% endif %}><i class="dot" style="background:{{ p.color or 'var(--line)' }}"></i> {{ p.name }}{% if p.favourite %} ★{% endif %} <small>{{ p.open_tasks or '' }}</small></a>
+  {% endfor %}
+
+  <h3>More</h3>
+  <a href="/templates" {% if path.startswith('/templates') %}class="on"{% endif %}>🧩 Templates</a>
+  <a href="/activity" {% if path == '/activity' %}class="on"{% endif %}>🕘 Activity</a>
+  <a href="/import" {% if path == '/import' %}class="on"{% endif %}>⬆️ Import CSV</a>
+  <a href="/setup" {% if path == '/setup' %}class="on"{% endif %}>🛠 Setup</a>
+  <a href="/settings" {% if path == '/settings' %}class="on"{% endif %}>⚙️ Settings</a>
+  <a href="/more" {% if path == '/more' %}class="on"{% endif %}>📊 Stats & digest</a>
+</nav>
 <main>
-{% if flash %}<div class="flash {% if flash.startswith('❗') %}bad{% endif %}">{{ flash }}</div>{% endif %}
+{% if flash %}<div class="flash {% if flash.startswith('❗') %}bad{% endif %}">{{ flash }}{% if undo_id %}
+  <form method="post" action="/undo/{{ undo_id }}" class="inline undo"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ full_url }}"><button class="btn small" id="undobtn">↩️ Undo</button></form>{% endif %}</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
+</div>
+<div class="palette" id="palette" hidden>
+  <div class="box"><input id="findtext" placeholder="Find tasks, projects, filters, pages…" autocomplete="off">
+    <ul id="findlist"></ul>
+    <p class="hint">↑↓ to choose · Enter to open · Esc to close · Shortcuts: q quick add · / search · g t Today · g u Upcoming · g b Board · e complete the task you are on</p></div>
+</div>
+<script src="/static/app.js?v={{ static_v }}" defer></script>
 </body>
 </html>

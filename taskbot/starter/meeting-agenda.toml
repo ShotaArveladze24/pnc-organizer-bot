@@ -1,0 +1,44 @@
+slug = "meeting-agenda"
+name = "Meeting Agenda"
+kind = "project"
+category = "Meetings"
+layout = "list"
+about = "Prepare a meeting, run it on time and turn the decisions into tasks."
+
+[[features]]
+name = "Before"
+[[features]]
+name = "During"
+[[features]]
+name = "After"
+
+[[items]]
+title = "Set the goal and the agenda"
+feature = "Before"
+offset_days = 0
+priority = 1
+subtasks = ["Topics and time per topic", "Who must attend", "Material to read first"]
+
+[[items]]
+title = "Send the invite with the agenda"
+feature = "Before"
+offset_days = 0
+
+[[items]]
+title = "Meeting"
+feature = "During"
+offset_days = 2
+due_time = "10:00"
+reminders = ["-15m"]
+subtasks = ["Check last meeting's actions", "Go through the topics", "Agree decisions and owners"]
+
+[[items]]
+title = "Share notes and decisions"
+feature = "After"
+offset_days = 2
+priority = 2
+
+[[items]]
+title = "Create a task for every action item"
+feature = "After"
+offset_days = 3

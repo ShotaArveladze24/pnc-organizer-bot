@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}Templates{% endblock %}
+{% block content %}
+<h1>Templates <small>ready-made projects and routines · dates are counted from the start date you choose</small></h1>
+<div class="views">
+  <a href="/templates" {% if not category %}class="on"{% endif %}>All</a>
+  {% for c in cats %}<a href="/templates?category={{ c|urlencode }}" {% if category == c %}class="on"{% endif %}>{{ c }}</a>{% endfor %}
+</div>
+<div class="tgrid">
+  {% for t in items %}
+  <a class="card tcard" href="/templates/{{ t.slug }}">
+    <b>{{ t.name }}</b> {% if t.kind == 'setup' %}<small class="pill">setup</small>{% endif %}{% if t.layout == 'board' %}<small class="pill">board</small>{% endif %}{% if t.source == 'user' %}<small class="pill">saved by {{ t.created_by or 'the team' }}</small>{% endif %}
+    <span class="hint">{{ t.category }} · {{ t['items']|length }} items</span>
+    <span>{{ t.about }}</span>
+  </a>
+  {% endfor %}
+</div>
+<section class="card">
+  <h2>Save a project as a template</h2>
+  <p class="hint">Deadlines become days after the earliest one, owners become “whoever uses the template”. Subtasks, times, repeats, relative reminders, tags and info items are kept.</p>
+  <form method="post" action="/templates/save" class="row">{{ hidden(csrf) }}
+    <select name="project">{% for p in projects %}<option>{{ p.name }}</option>{% endfor %}</select>
+    <input name="feature" placeholder="only this feature (optional)">
+    <input name="name" placeholder="Template name" required maxlength="80">
+    <input name="category" placeholder="Category (My templates)" maxlength="40">
+    <button class="btn primary">Save template</button>
+  </form>
+</section>
+{% endblock %}

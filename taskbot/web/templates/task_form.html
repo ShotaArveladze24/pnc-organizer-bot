@@ -14,7 +14,8 @@
     {% for s in Status %}<option value="{{ s.value }}" {% if values.status == s.value|string %}selected{% endif %}>{{ s.icon }} {{ s.label }}</option>{% endfor %}</select></label>
   <label>Owner <select name="owner">
     {% for o in owners %}<option {% if values.owner|lower == o.name|lower %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
-  <label>Deadline <input name="deadline" value="{{ values.deadline or '' }}" placeholder="DD/MM/YYYY, tomorrow, +3d, monday; empty = none"></label>
+  <label>Deadline <input name="deadline" value="{{ values.deadline or '' }}" placeholder="DD/MM/YYYY, tomorrow, next week, end of month; empty = none"></label>
+  <label>Time <input name="time" value="{{ values.time or '' }}" placeholder="HH:MM (optional)"></label>
   <label>Project <select name="project" id="project">
     {% for p in projects %}<option {% if values.project|lower == p.name|lower %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
   <label>Feature <select name="feature" id="feature"><option value="">(none)</option>
@@ -22,14 +23,16 @@
   <label>Folder <select name="folder"><option value="">(none)</option>
     {% for f in folders %}<option {% if values.folder|lower == f.name|lower %}selected{% endif %}>{{ f.name }}</option>{% endfor %}</select></label>
   <label>Tags <input name="tags" value="{{ values.tags or '' }}" placeholder="work urgent"></label>
-  <label>Repeats <select name="recurrence"><option value="">no</option>
-    {% for r in RECURRENCES %}<option {% if values.recurrence == r %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+  <label>Repeats <input name="recurrence" value="{{ values.recurrence or '' }}" list="rules" placeholder="empty = no · every 2 weeks · every! 3 days · every 1st mon"></label>
+  <datalist id="rules">{% for r in RECURRENCES %}<option value="{{ r }}">{% endfor %}<option value="every weekday"><option value="every 2 weeks"><option value="every mon,fri"><option value="every 1st mon"><option value="every last fri"><option value="every! 3 days"></datalist>
+  <label><span><input type="checkbox" name="info" value="1" {% if values.info == '1' %}checked{% endif %}> Information item (no status, not counted)</span></label>
   {% if task %}<label>Parent task <input name="parent" value="{{ values.parent or '' }}" placeholder="task id, empty = top level" inputmode="numeric"></label>{% endif %}
   {% if not task %}<label class="wide">Links <textarea name="links" rows="2" placeholder="one or more https:// links (optional)">{{ values.links or '' }}</textarea></label>{% endif %}
   <div class="actions wide">
     <button class="btn primary">{{ "Save" if task else "Create task" }}</button>
     <a class="btn" href="{{ '/tasks/' ~ task.id if task else '/tasks' }}">Cancel</a>
   </div>
+  <p class="hint wide"><code>every!</code> counts from the day you complete the task instead of from its deadline.</p>
   {% if task %}<p class="hint wide">All values are checked first: if one is wrong, nothing changes. Changing the project moves the subtasks too.</p>{% endif %}
 </form>
 <script>

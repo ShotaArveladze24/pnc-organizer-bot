@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}{{ tpl.name }}{% endblock %}
+{% block content %}
+<p><a href="/templates">← Templates</a></p>
+<h1>{{ tpl.name }} <small>{{ tpl.category }}{% if tpl.kind == 'setup' %} · setup{% endif %}{% if tpl.layout == 'board' %} · opens as a board{% endif %}</small></h1>
+<p>{{ tpl.about }}</p>
+{% if errors %}<div class="flash bad">{% for e in errors %}❗ {{ e }}<br>{% endfor %}</div>{% endif %}
+<section class="card">
+  <h2>Use this template</h2>
+  <form method="post" action="/templates/{{ tpl.slug }}/use" class="form">{{ hidden(csrf) }}
+    <label>Project (new or existing) <input name="project" value="{{ values.project or '' }}" list="projlist" required maxlength="100"></label>
+    <datalist id="projlist">{% for p in projects %}<option value="{{ p.name }}">{% endfor %}</datalist>
+    <label>Only into this feature of an existing project <input name="feature" value="{{ values.feature or '' }}" placeholder="optional"></label>
+    <label>Start date <input name="start" value="{{ values.start or '' }}" placeholder="today, monday, 15/01"></label>
+    <label>Owner of the tasks <select name="owner">{% for o in owners %}<option {% if (values.owner or '')|lower == o.name|lower %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+    <div class="actions wide"><button class="btn primary">Create {{ plan.count }} items</button></div>
+  </form>
+  {% if tpl.source == 'user' %}<form method="post" action="/templates/{{ tpl.slug }}/delete" class="row" onsubmit="return confirm('Delete template {{ tpl.name }}?')">{{ hidden(csrf) }}<button class="btn danger">Delete template</button></form>{% endif %}
+</section>
+<section class="card">
+  <h2>What it creates <small>dates if you start today</small></h2>
+  {% if plan.features %}<p class="hint">Features (sections): {{ plan.features|join(' · ') }}</p>{% endif %}
+  <ul class="plain">
+    {% for t in plan.tasks %}
+    <li>{% if t.info %}ℹ️{% else %}{{ Priority(t.priority).icon if t.priority in [0,1,2,3,9] else '' }}{% endif %} <b>{{ t.title }}</b>
+      <span class="hint">{% if t.feature %}🧩 {{ t.feature }}{% endif %}{% if t.deadline %} · 📅 {{ fmt(t.deadline) }}{% if t.due_time %} {{ t.due_time }}{% endif %}{% endif %}{% if t.recurrence %} · 🔁 {{ describe_rule(t.recurrence) }}{% endif %}{% if t.reminders %} · 🔔 {{ t.reminders|join(', ') }}{% endif %}{% for g in t.tags %} #{{ g }}{% endfor %}</span>
+      {% if t.description %}<div class="hint desc">{{ t.description }}</div>{% endif %}
+      {% if t.subtasks %}<ul class="sub">{% for s in t.subtasks %}<li>☐ {{ s.title }}</li>{% endfor %}</ul>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if plan.filters %}<p>Saved filters it adds: {% for f in plan.filters %}<b>{{ f.name }}</b> <code>{{ f.query }}</code> {% endfor %}</p>{% endif %}
+</section>
+{% endblock %}

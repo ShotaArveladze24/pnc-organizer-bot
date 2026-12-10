@@ -7,6 +7,7 @@ from html import escape
 from typing import Iterable, Optional
 
 from .models import Priority, Status, Task
+from .capture import describe_rule
 from .parsing import format_date
 from .services import QUADRANTS, Draft, TaskService
 
@@ -73,19 +74,19 @@ def grouped_by_day(title: str, tasks: list[Task], today: date, empty: str = "No 
 def task_card(svc: TaskService, task: Task) -> str:
     today = svc.today()
     lines = [
-        f"{task.priority.icon} <b>#{task.id} {escape(task.title)}</b>",
-        "",
+        f"{'ℹ️' if task.is_info else task.priority.icon} <b>#{task.id} {escape(task.title)}</b>",
+        "<i>Information item (no status)</i>" if task.is_info else "",
         f"<b>Priority:</b> {task.priority.label}",
         f"<b>Status:</b> {task.status.icon} {task.status.label}",
         f"<b>Owner:</b> {escape(task.owner or '-')}",
-        f"<b>Deadline:</b> {deadline_badge(task, today)}",
+        f"<b>Deadline:</b> {deadline_badge(task, today)}" + (f" at {task.due_time}" if task.due_time else ""),
         f"<b>Project:</b> {escape(task.project or '-')}",
         f"<b>Feature:</b> {escape(task.feature or '-')}",
         f"<b>Folder:</b> {escape(task.folder or '-')}",
         f"<b>Tags:</b> {' '.join('#' + escape(t) for t in task.tags) or '-'}",
     ]
     if task.recurrence:
-        lines.append(f"<b>Repeats:</b> 🔁 {task.recurrence}")
+        lines.append(f"<b>Repeats:</b> 🔁 {escape(describe_rule(task.recurrence))}")
     if task.parent_id:
         parent = svc.db.get_task(task.parent_id)
         lines.append(f"<b>Parent:</b> #{task.parent_id} {escape(parent.title) if parent else ''}")
@@ -140,7 +141,7 @@ def draft_card(draft: Draft) -> str:
         f"<b>Title:</b> {escape(draft.title)}",
         f"<b>Priority:</b> {Priority(draft.priority).label}",
         f"<b>Owner:</b> {escape(draft.owner)}",
-        f"<b>Deadline:</b> {format_date(draft.deadline_date)}",
+        f"<b>Deadline:</b> {format_date(draft.deadline_date)}" + (f" at {draft.due_time}" if draft.due_time else ""),
         f"<b>Status:</b> {Status(draft.status).label}",
         f"<b>Project:</b> {escape(draft.project)}",
     ]
@@ -150,6 +151,10 @@ def draft_card(draft: Draft) -> str:
         lines.append(f"<b>Folder:</b> {escape(draft.folder)}")
     if draft.tags:
         lines.append(f"<b>Tags:</b> {' '.join('#' + escape(t) for t in draft.tags)}")
+    if draft.recurrence:
+        lines.append(f"<b>Repeats:</b> {escape(describe_rule(draft.recurrence))}")
+    if draft.reminders:
+        lines.append(f"<b>Reminders:</b> {escape(', '.join(draft.reminders))}")
     if draft.description:
         lines.append(f"<b>Description:</b> {escape(draft.description)}")
     if draft.parent_id:
@@ -158,6 +163,11 @@ def draft_card(draft: Draft) -> str:
         lines.append(f"🔗 {escape(url)}")
     if draft.attachment:
         lines.append(f"📎 {escape(draft.attachment.get('file_name') or draft.attachment['kind'])}")
+    if draft.understood:
+        lines.append("")
+        lines.append("<i>Understood: " + escape(" · ".join(f"{k} {v}" for k, v in draft.understood)) + "</i>")
+    for kind, name in draft.unknown:
+        lines.append(f"❗ <i>No {escape(kind)} called “{escape(name)}”: it stayed in the title.</i>")
     return "\n".join(lines)
 
 
@@ -186,6 +196,35 @@ def stats_text(stats: dict) -> str:
     for status, n in stats["by_status"].items():
         lines.append(f"{status.icon} {status.label}: {n}")
     return "\n".join(lines)
+
+
+def goal_line(g: dict) -> Optional[str]:
+    if not (g["daily_goal"] or g["weekly_goal"]):
+        return None
+    if g["vacation"]:
+        return "🏖 On vacation: goals paused."
+    bits = []
+    if g["daily_goal"]:
+        bits.append(f"today {g['today']}/{g['daily_goal']}")
+    if g["weekly_goal"]:
+        bits.append(f"this week {g['week']}/{g['weekly_goal']}")
+    line = "🎯 Goals: " + " · ".join(bits)
+    if g["streak"]:
+        line += f" · 🔥 {g['streak']}-day streak"
+    return line
+
+
+def upcoming_text(svc: TaskService, days: int) -> list[str]:
+    today = svc.today()
+    overdue, by_day = svc.upcoming(days)
+    lines = []
+    if overdue:
+        lines.append("<b>⚠️ Overdue</b>\n" + "\n".join(task_line(t, today) for t in overdue[:15]))
+    for d, tasks in by_day:
+        label = "Today" if d == today else ("Tomorrow" if (d - today).days == 1 else d.strftime("%A"))
+        head = f"<b>{label} {d.strftime('%d/%m')}</b>"
+        lines.append(head + ("\n" + "\n".join(task_line(t, today) for t in tasks) if tasks else " —"))
+    return chunk_lines(f"<b>🗓 Upcoming, next {days} days</b>", lines)
 
 
 def digest_text(svc: TaskService) -> Optional[str]:

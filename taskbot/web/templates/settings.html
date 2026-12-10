@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings <small>yours only</small></h1>
+<form method="post" action="/settings" class="card form">{{ hidden(csrf) }}
+  <h2 class="wide">Display</h2>
+  <label>Home page <select name="home">{% for u, n in HOME_CHOICES.items() %}<option value="{{ u }}" {% if prefs.get('home', '/tasks?view=today') == u %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <label>Week starts on <select name="week_start"><option value="mon">Monday</option><option value="sun" {% if prefs.get('week_start') == 'sun' %}selected{% endif %}>Sunday</option></select></label>
+  <label>Theme <select name="theme">{% for t in THEMES %}<option {% if prefs.get('theme', 'auto') == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+  <div class="actions wide"><button class="btn primary">Save</button></div>
+</form>
+
+{% if owner %}
+<form method="post" action="/settings" class="card form">{{ hidden(csrf) }}<input type="hidden" name="section" value="owner">
+  <h2 class="wide">Telegram notifications <small>for owner {{ owner.name }}</small></h2>
+  <label><span><input type="checkbox" name="notify_assigned" value="1" {% if owner.notify_assigned %}checked{% endif %}> A task is assigned to me</span></label>
+  <label><span><input type="checkbox" name="notify_completed" value="1" {% if owner.notify_completed %}checked{% endif %}> A task I created is completed</span></label>
+  <label><span><input type="checkbox" name="notify_mentions" value="1" {% if owner.notify_mentions %}checked{% endif %}> Someone mentions me (@{{ owner.name }}) in a note</span></label>
+  <label><span><input type="checkbox" name="notify_status" value="1" {% if owner.notify_status %}checked{% endif %}> The status of my tasks changes</span></label>
+  <label>Quiet from <input name="quiet_start" value="{{ owner.quiet_start or '' }}" placeholder="22:00"></label>
+  <label>Quiet until <input name="quiet_end" value="{{ owner.quiet_end or '' }}" placeholder="07:30"></label>
+  <p class="hint wide">Messages during quiet hours are sent when they end. You are never told about your own changes.</p>
+
+  <h2 class="wide">Goals {% if goal %}<small>today {{ goal.today }}{% if goal.daily_goal %}/{{ goal.daily_goal }}{% endif %} · this week {{ goal.week }}{% if goal.weekly_goal %}/{{ goal.weekly_goal }}{% endif %}{% if goal.streak %} · 🔥 {{ goal.streak }}-day streak{% endif %}</small>{% endif %}</h2>
+  <label>Tasks to complete per day <input name="daily_goal" value="{{ owner.daily_goal or '' }}" inputmode="numeric" placeholder="0 = no goal"></label>
+  <label>Tasks to complete per week <input name="weekly_goal" value="{{ owner.weekly_goal or '' }}" inputmode="numeric" placeholder="0 = no goal"></label>
+  <div class="wide"><span class="hint">Days off (they do not break the streak):</span>
+    {% set off = (owner.days_off or '').split(',') %}
+    {% for d in DAYS %}<label class="inlinecheck"><input type="checkbox" name="days_off" value="{{ d }}" {% if d in off %}checked{% endif %}> {{ d|capitalize }}</label>{% endfor %}</div>
+  <label><span><input type="checkbox" name="vacation" value="1" {% if owner.vacation %}checked{% endif %}> On vacation (pauses the streak)</span></label>
+  <div class="actions wide"><button class="btn primary">Save</button></div>
+</form>
+{% else %}
+<section class="card"><p>Link your Telegram account to an owner in <a href="/setup#owner">Setup → Owners</a> to choose notifications, quiet hours and goals, and to use <code>owner: me</code> in filters.</p></section>
+{% endif %}
+
+<section class="card">
+  <h2>Keyboard shortcuts</h2>
+  <table class="list">
+    <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Quick Find: tasks, projects, filters, pages</td></tr>
+    <tr><td><kbd>q</kbd></td><td>Quick add</td></tr>
+    <tr><td><kbd>/</kbd></td><td>Search</td></tr>
+    <tr><td><kbd>g</kbd> then <kbd>t</kbd> / <kbd>u</kbd> / <kbd>b</kbd> / <kbd>m</kbd> / <kbd>f</kbd></td><td>Go to Today / Upcoming / Board / Matrix / Filters</td></tr>
+    <tr><td><kbd>e</kbd></td><td>Complete the task you are looking at</td></tr>
+    <tr><td><kbd>z</kbd></td><td>Undo (when the Undo button is shown)</td></tr>
+  </table>
+</section>
+{% endblock %}

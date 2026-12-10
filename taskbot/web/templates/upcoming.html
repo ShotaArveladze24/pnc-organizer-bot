@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_row %}
+{% block title %}Upcoming{% endblock %}
+{% block content %}
+<h1>Upcoming <small>open tasks, next {{ days }} days</small>
+  <a class="btn small {% if days == 7 %}primary{% endif %}" href="/upcoming?days=7">7 days</a>
+  <a class="btn small {% if days == 14 %}primary{% endif %}" href="/upcoming?days=14">14 days</a></h1>
+{% if overdue %}
+<section class="day overdue">
+  <h2 class="late">Overdue <small>{{ overdue|length }}</small></h2>
+  <ul class="tasks">{% for t in overdue %}{{ task_row(t, csrf, today, '/upcoming') }}{% endfor %}</ul>
+</section>
+{% endif %}
+{% for d, items in by_day %}
+<section class="day {% if d == today %}today{% endif %} {% if d.weekday() >= 5 %}weekend{% endif %}">
+  <h2>{{ "Today" if d == today else ("Tomorrow" if (d - today).days == 1 else d.strftime('%A')) }} <small>{{ fmt(d) }}{% if items %} · {{ items|length }}{% endif %}</small></h2>
+  {% if items %}<ul class="tasks">{% for t in items %}{{ task_row(t, csrf, today, '/upcoming') }}{% endfor %}</ul>{% endif %}
+  <form method="post" action="/quick" class="row addday">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/upcoming?days={{ days }}">
+    <input type="hidden" name="deadline" value="{{ d.isoformat() }}">
+    <input name="text" placeholder="＋ Add task on {{ fmt(d) }}" maxlength="1000"><button class="btn small">Add</button>
+  </form>
+</section>
+{% endfor %}
+{% endblock %}

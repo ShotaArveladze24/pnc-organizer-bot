@@ -9,7 +9,7 @@
 </h1>
 <p class="hint">Days with open tasks show how many are due. Tap a day to list them.</p>
 <table class="cal">
-  <thead><tr>{% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<th>{{ d }}</th>{% endfor %}</tr></thead>
+  <thead><tr>{% for d in day_names %}<th>{{ d }}</th>{% endfor %}</tr></thead>
   <tbody>
   {% for week in weeks %}<tr>
     {% for d in week %}

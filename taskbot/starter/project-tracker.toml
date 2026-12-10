@@ -1,0 +1,66 @@
+slug = "project-tracker"
+name = "Project Tracker"
+kind = "project"
+category = "Projects"
+layout = "list"
+about = "A phased plan for any project: define, prepare, execute, launch and follow up. Each phase is a feature."
+
+[[features]]
+name = "1 Define"
+[[features]]
+name = "2 Prepare"
+[[features]]
+name = "3 Execute"
+[[features]]
+name = "4 Launch"
+[[features]]
+name = "5 Follow up"
+
+[[items]]
+title = "How to use this template"
+info = true
+description = "Rename the project, adjust the dates (counted from the start date you choose) and assign owners per task."
+
+[[items]]
+title = "Write the project brief: goal, scope, success measures"
+feature = "1 Define"
+offset_days = 3
+priority = 1
+
+[[items]]
+title = "Agree stakeholders and decision makers"
+feature = "1 Define"
+offset_days = 5
+
+[[items]]
+title = "Project timeline"
+feature = "2 Prepare"
+offset_days = 10
+priority = 1
+subtasks = ["List the milestones", "Estimate each phase", "Share the timeline"]
+
+[[items]]
+title = "Kick-off meeting"
+feature = "2 Prepare"
+offset_days = 12
+due_time = "10:00"
+reminders = ["-1d"]
+
+[[items]]
+title = "Weekly status update"
+feature = "3 Execute"
+offset_days = 17
+recurrence = "every week"
+priority = 2
+
+[[items]]
+title = "Launch checklist"
+feature = "4 Launch"
+offset_days = 40
+priority = 0
+subtasks = ["Final review", "Announce", "Hand over to operations"]
+
+[[items]]
+title = "Retrospective: what went well, what to change"
+feature = "5 Follow up"
+offset_days = 47

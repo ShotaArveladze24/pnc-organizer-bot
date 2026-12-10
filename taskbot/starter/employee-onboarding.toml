@@ -1,0 +1,53 @@
+slug = "employee-onboarding"
+name = "Employee Onboarding"
+kind = "project"
+category = "Team"
+layout = "list"
+about = "Everything for a new colleague's first weeks, from before day one to the 30-day check-in."
+
+[[features]]
+name = "Before day one"
+[[features]]
+name = "First week"
+[[features]]
+name = "First month"
+
+[[items]]
+title = "How to use this template"
+info = true
+description = "Choose the first day as the start date. Assign each task to whoever prepares it."
+
+[[items]]
+title = "Accounts and equipment"
+feature = "Before day one"
+offset_days = -5
+priority = 0
+subtasks = ["Laptop and accessories", "Email and chat accounts", "Access to shared drives", "Add to the team's Telegram group"]
+
+[[items]]
+title = "Welcome message and first-day plan"
+feature = "Before day one"
+offset_days = -2
+
+[[items]]
+title = "Welcome and team introductions"
+feature = "First week"
+offset_days = 0
+due_time = "09:30"
+
+[[items]]
+title = "Walk through tools and processes"
+feature = "First week"
+offset_days = 1
+
+[[items]]
+title = "First small task delivered"
+feature = "First week"
+offset_days = 4
+priority = 2
+
+[[items]]
+title = "30-day check-in"
+feature = "First month"
+offset_days = 30
+priority = 1

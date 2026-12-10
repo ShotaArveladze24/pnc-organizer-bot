@@ -1,0 +1,35 @@
+slug = "weekly-review"
+name = "Weekly Review"
+kind = "project"
+category = "Routines"
+layout = "list"
+about = "A recurring end-of-week checklist to clear the backlog and choose next week's priorities."
+
+[[features]]
+name = "Get clear"
+
+[[features]]
+name = "Plan ahead"
+
+[[items]]
+title = "How to use this template"
+info = true
+description = "Run the review every Friday afternoon. Its checklist comes back unticked each week."
+
+[[items]]
+title = "Weekly review"
+feature = "Get clear"
+date = "friday"
+due_time = "16:00"
+recurrence = "every friday"
+priority = 2
+reminders = ["-1h"]
+subtasks = ["Process tasks with no date", "Chase everything Waiting for other", "Clear or reschedule overdue tasks", "Empty notes and inboxes into tasks"]
+
+[[items]]
+title = "Pick next week's top 3"
+feature = "Plan ahead"
+date = "friday"
+due_time = "17:00"
+recurrence = "every friday"
+priority = 1

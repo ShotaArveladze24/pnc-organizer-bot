@@ -1,0 +1,25 @@
+slug = "bug-tracking"
+name = "Bug Tracking"
+kind = "project"
+category = "Development"
+layout = "board"
+about = "Triage and follow bugs on the board: one column per status, drag a bug when its status changes."
+
+[[items]]
+title = "How to use this template"
+info = true
+description = "Create one task per bug with #bug. Priority: p0 for outages, p1 for broken features, p2 for annoyances. Open the Board view of this project."
+
+[[items]]
+title = "Example bug: login button does nothing on mobile"
+priority = 1
+tags = ["bug"]
+offset_days = 3
+description = "Steps to reproduce, expected and actual result, device and version."
+
+[[items]]
+title = "Weekly bug triage"
+date = "monday"
+due_time = "10:00"
+recurrence = "every monday"
+priority = 2

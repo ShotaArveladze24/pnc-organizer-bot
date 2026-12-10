@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Activity{% endblock %}
+{% block content %}
+<h1>Activity <small>what changed, newest first</small> <a class="btn small" href="/activity?{{ query }}{{ '&' if query else '' }}csv=1">⬇️ CSV</a></h1>
+<form method="get" action="/activity" class="row">
+  <select name="who"><option value="">Anyone</option>{% for a in actors %}<option {% if params.who == a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+  <select name="project"><option value="">Any project</option>{% for p in projects %}<option {% if params.project == p.name %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+  <input name="action" value="{{ params.action or '' }}" placeholder="what (e.g. status, created, note)">
+  <label class="hint">from <input type="date" name="since" value="{{ params.since or '' }}"></label>
+  <label class="hint">to <input type="date" name="until" value="{{ params.until or '' }}"></label>
+  <button class="btn">Show</button> <a class="btn" href="/activity">Clear</a>
+</form>
+<table class="list activity">
+  <tr><th>When</th><th>Who</th><th>Task</th><th>What</th></tr>
+  {% for at, r in items %}
+  <tr><td class="nowrap">{{ at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ r.actor or '—' }}</td>
+    <td>{% if r.title %}<a href="/tasks/{{ r.task_id }}">#{{ r.task_id }} {{ r.title }}</a>{% if r.project_name %} <small class="hint">📁 {{ r.project_name }}</small>{% endif %}{% else %}#{{ r.task_id }}{% endif %}</td>
+    <td>{{ r.action }}</td></tr>
+  {% else %}<tr><td colspan="4" class="empty">Nothing in this period.</td></tr>{% endfor %}
+</table>
+{% if items|length >= 300 %}<p class="hint">Showing the latest 300; narrow the filters or download the CSV for more.</p>{% endif %}
+{% endblock %}

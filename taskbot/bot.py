@@ -24,12 +24,12 @@ from telegram.ext import (
 
 from . import hub_access, views
 from . import keyboards as kb
+from . import templates_engine as te
 from .config import Config
 from .db import Database, TaskFilter
 from .models import OPEN_STATUSES, Status
 from .parsing import (
     ParseError,
-    extract_hashtags,
     format_date,
     is_drive_url,
     parse_kv,
@@ -40,14 +40,16 @@ from .parsing import (
     parse_task_id,
     split_title_and_urls,
 )
-from .services import QUADRANTS, Draft, ServiceError, TaskService
+from .services import ACTOR_ID, QUADRANTS, Draft, ServiceError, TaskService
 
 log = logging.getLogger(__name__)
 
 HELP = """<b>TaskBot — commands</b>
 
 <b>Create</b>
-Send any text, link or file → the bot proposes a new task (defaults: 9-Undefined, owner PNC, deadline T+7, 0-To_Start, No PROJECT). Hashtags in the text become tags.
+Send any text, link or file → the bot proposes a new task (defaults: 9-Undefined, owner PNC, deadline T+7, 0-To_Start, No PROJECT).
+Write it like you say it — the bot picks out: dates (<code>tomorrow</code>, <code>friday</code>, <code>next week</code>, <code>end of month</code>, <code>in 3 days</code>, <code>25/12</code>, <code>no date</code>), a time (<code>15:00</code>, <code>3pm</code>), repeats (<code>every day</code>, <code>every 2 weeks</code>, <code>every weekday</code>, <code>every mon,fri</code>, <code>every 1st monday</code>, <code>every! 3 days</code> = counted from completion), <code>p0</code>–<code>p3</code>, <code>@Owner</code>, <code>&gt;Project/Feature</code>, <code>~Folder</code>, <code>#tag</code> and reminders <code>!-1h</code> <code>!09:30</code>. The card shows what was understood.
+Example: <code>Call Anna friday 15:00 p1 @Anna &gt;Website #client !-30m</code>
 /new &lt;text or link&gt; — same, also in groups
 /sub &lt;id&gt; &lt;title&gt; — add a subtask
 
@@ -55,26 +57,37 @@ Send any text, link or file → the bot proposes a new task (defaults: 9-Undefin
 /task &lt;id&gt; — task card with action buttons
 /list [all] [owner=.. project=.. feature=.. folder=.. tag=.. status=.. priority=..] — sorted by deadline
 /today · /week · /nextweek · /overdue · /nodate
+/upcoming [7|14] — the next days, day by day
 /high — open tasks with priority 0/1
 /matrix [Q1..Q4] — Eisenhower Matrix
 /calendar — month view
-/search &lt;text&gt; · /stats
+/search &lt;text&gt; — title, description and notes · /stats
+/filters — saved filters · /filter &lt;name&gt; — run one
+/filter save &lt;name&gt; | &lt;query&gt; · /filter del &lt;name&gt; — e.g. <code>/filter save Mine | owner: me &amp; (overdue | next 7 days)</code>
+/activity [days] [who] — what changed recently
 
 <b>Edit</b>
 ✏️ on a task card → the edit menu stays open, so you can change several fields one after the other; "📝 Several fields at once" lets you send them in one message
 /set &lt;id&gt; field=value field=value … — e.g. <code>/set 12 priority=1 owner=Anna deadline=30/11/2026 title="New title"</code> (or one <code>field: value</code> per line). All values are checked first: if one is wrong nothing changes.
-Fields: title, description, priority, status, owner, deadline, project, feature, folder, tags, recurrence, parent
+Fields: title, description, priority, status, owner, deadline, time, project, feature, folder, tags, recurrence, parent
 /done &lt;id&gt; · /status &lt;id&gt; &lt;s&gt; · /prio &lt;id&gt; &lt;p&gt; · /deadline &lt;id&gt; &lt;date|none&gt; · /assign &lt;id&gt; &lt;owner&gt;
 /move &lt;id&gt; project="Name" [feature="Name"]
 /tag &lt;id&gt; +tag -tag · /tags
-/repeat &lt;id&gt; daily|weekly|monthly|yearly|none
-/delete &lt;id&gt;
+/repeat &lt;id&gt; &lt;rule&gt;|none — daily, every 2 weeks, every weekday, every mon,fri, every 1st mon, every! 3 days
+/delete &lt;id&gt; — can be undone
+/undo — undo your last completion, status change, move or deletion (also the ↩️ button)
 
 <b>Reminders, links, files, notes</b>
 /remind &lt;id&gt; &lt;spec&gt; — -1d, -2h, -30m (before deadline), in 2h, 25/11/2026 09:00, tomorrow 10:00
 /link &lt;id&gt; &lt;Google Drive URL&gt; [title]
 /attach &lt;id&gt; — reply to a file; or send a file with caption <code>#&lt;id&gt;</code>
-/files &lt;id&gt; · /note &lt;id&gt; &lt;text&gt; · /notes &lt;id&gt; · /history &lt;id&gt;
+/files &lt;id&gt; · /note &lt;id&gt; &lt;text&gt; (@Name tells that owner) · /notes &lt;id&gt; · /history &lt;id&gt;
+
+<b>Templates and goals</b>
+/templates — ready-made projects (Weekly Review, Project Tracker, Meeting Agenda, Product Launch…)
+/template &lt;name&gt; | &lt;project&gt; [| start date] — create a project from a template
+/template save &lt;project&gt; | &lt;template name&gt; — save a project as a template
+/goals [daily N] [weekly N] [vacation on|off] — your completion goals and streak
 
 <b>Setup</b>
 /owners · /owner add &lt;name&gt; [telegram_id] · /owner link &lt;name&gt; &lt;telegram_id|me&gt; · /owner rename &lt;old&gt; | &lt;new&gt; · /owner del &lt;name&gt;
@@ -88,9 +101,9 @@ Fields: title, description, priority, status, owner, deadline, project, feature,
 /whoami — your Telegram id
 
 <b>Web app</b>
-The same tasks, with lists, matrix, calendar and setup pages, are in the browser: open PNC Organizer from the Pineapple apps page (log in there with your Telegram ID).
+The same tasks are in the browser, with a sidebar, quick add, Upcoming, Board, Matrix, Calendar, saved filters, templates, activity, CSV import, bulk edit and personal settings (notifications, quiet hours, goals): open PNC Organizer from the Pineapple apps page (log in there with your Telegram ID).
 
-Dates: DD/MM/YYYY, today, tomorrow, +3d, +2w, monday, none."""
+Dates: DD/MM/YYYY, today, tomorrow, +3d, +2w, monday, next week, end of month, none."""
 
 COMMANDS = [
     ("new", "Create a task"),
@@ -100,10 +113,16 @@ COMMANDS = [
     ("week", "Tasks due this week"),
     ("nextweek", "Tasks due next week"),
     ("overdue", "Overdue tasks"),
+    ("upcoming", "The next 14 days"),
     ("high", "Open high-priority tasks"),
     ("matrix", "Eisenhower Matrix"),
     ("calendar", "Calendar"),
     ("search", "Search tasks"),
+    ("filters", "Saved filters"),
+    ("templates", "Project templates"),
+    ("undo", "Undo the last change"),
+    ("activity", "Recent activity"),
+    ("goals", "Goals and streak"),
     ("projects", "Projects"),
     ("owners", "Owners"),
     ("folders", "Folders"),
@@ -117,7 +136,9 @@ FIELD_HINTS = {
     "description": "Send the description (or '-' to clear).",
     "deadline": "Send the deadline: DD/MM/YYYY, today, tomorrow, +3d, monday, or 'none' for no date.",
     "tags": "Send the tags separated by spaces (replaces existing tags), e.g. <code>work urgent</code>.",
-    "recurrence": "Send daily, weekly, monthly, yearly or none.",
+    "recurrence": "Send a repeat rule: daily, weekly, every 2 weeks, every weekday, every mon,fri, every 1st mon, "
+                  "every! 3 days (from completion), or none.",
+    "time": "Send the due time as HH:MM, or 'none'.",
     "parent": "Send the parent task id, or 'none' to make it a top-level task.",
 }
 
@@ -125,7 +146,7 @@ MULTI_HINT = (
     "Send the fields to change, one per line, for example:\n"
     "<code>priority: 1\nowner: PNC\ndeadline: 30/11/2026\nstatus: 1\ntags: work urgent</code>\n\n"
     "or on one line: <code>priority=1 owner=PNC title=\"New title\"</code>\n"
-    "Fields: title, description, priority, status, owner, deadline, project, feature, folder, tags, "
+    "Fields: title, description, priority, status, owner, deadline, time, project, feature, folder, tags, "
     "recurrence, parent. (/cancel to abort)"
 )
 
@@ -161,9 +182,11 @@ def restricted(func):
                     "ask the admin to give it access (Pineapple Hub Admin menu or TASKBOT_ALLOWED_USERS)."
                 )
             return
+        ACTOR_ID.set(user.id)
+        svc_of(context).last_undo = None
         try:
             return await func(update, context)
-        except (ServiceError, ParseError) as exc:
+        except (ServiceError, ParseError, te.TemplateError) as exc:
             if update.callback_query:
                 await update.callback_query.answer(str(exc)[:190], show_alert=True)
             elif update.effective_message:
@@ -295,18 +318,20 @@ async def propose_task(
     parent_id: Optional[int] = None,
 ) -> None:
     svc, cfg = svc_of(context), cfg_of(context)
-    title, urls = split_title_and_urls(text or "")
-    tags = extract_hashtags(title)
-    title = re.sub(r"(?<!\w)#\w[\w\-]*", "", title).strip() if tags else title
-    if not title and urls and cfg.fetch_link_titles and not is_drive_url(urls[0]):
-        title = await fetch_title(urls[0]) or ""
-    if not title and urls:
-        title = urls[0]
-    if not title and attachment:
-        title = attachment.get("file_name") or attachment["kind"]
-    if not title:
+    text_part, urls = split_title_and_urls(text or "")
+    if not text_part.strip() and not urls and not attachment:
         raise ServiceError("Send some text, a link or a file to create a task.")
-    draft = svc.new_draft(title, urls=urls, attachment=attachment, tags=tags, parent_id=parent_id)
+    draft = svc.capture_draft(text_part, urls=urls, attachment=attachment, parent_id=parent_id,
+                              default_title="\x00")
+    if draft.title == "\x00":  # nothing left once dates, owners… were taken out: name it after the link or file
+        title = ""
+        if urls and cfg.fetch_link_titles and not is_drive_url(urls[0]):
+            title = await fetch_title(urls[0]) or ""
+        if not title and urls:
+            title = urls[0]
+        if not title and attachment:
+            title = attachment.get("file_name") or attachment["kind"]
+        draft.title = (title or text_part.strip() or "Untitled task")[:500]
     did = store_draft(context, draft)
     await reply(message, views.draft_card(draft), kb.draft_actions(did))
 
@@ -581,11 +606,12 @@ async def cmd_done(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     for arg in context.args:
         task_id = parse_task_id(arg)
         svc.require_task(task_id)
+        svc.last_undo = None
         spawned = svc.set_status(task_id, Status.COMPLETED, actor_of(update))
         msg = f"✅ #{task_id} completed."
         for t in spawned:
             msg += f"\n🔁 Next occurrence: #{t.id} due {format_date(t.deadline)}"
-        await update.message.reply_text(msg)
+        await update.message.reply_text(msg, reply_markup=kb.undo_button(svc.last_undo))
 
 
 @restricted
@@ -600,6 +626,8 @@ async def cmd_move(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         feature = None
     svc.move(task_id, kv.get("project"), feature, actor_of(update))
     await show_task(update.message, svc, task_id)
+    if svc.last_undo:
+        await update.message.reply_text(f"📁 #{task_id} moved.", reply_markup=kb.undo_button(svc.last_undo))
 
 
 @restricted
@@ -738,8 +766,8 @@ async def cmd_note(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         set_awaiting(context, kind="note", task_id=task_id)
         await update.message.reply_text(f"Send the note for #{task_id} (or /cancel).")
         return
-    svc.db.add_note(task_id, text, actor_of(update))
-    await update.message.reply_text(f"📝 Note added to #{task_id}.")
+    told = svc.add_note(task_id, text, actor_of(update))
+    await update.message.reply_text(f"📝 Note added to #{task_id}." + (f" Told: {', '.join(told)}." if told else ""))
 
 
 @restricted
@@ -779,9 +807,193 @@ async def cmd_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     task_id, _ = need_id(context, "/delete <id>")
     task = svc_of(context).require_task(task_id)
     await update.message.reply_text(
-        f"Delete #{task.id} “{task.title}” and all its subtasks, links, files and notes?",
+        f"Delete #{task.id} “{task.title}” and its subtasks? (It can be undone for 30 days.)",
         reply_markup=kb.confirm_delete(task_id),
     )
+
+
+# --------------------------------------------- upcoming, filters, templates
+@restricted
+async def cmd_upcoming(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    arg = args_text(context)
+    days = 7 if arg.strip() == "7" else 14
+    await reply(update.message, views.upcoming_text(svc_of(context), days))
+
+
+async def send_filter(message: Message, svc: TaskService, filter_id: int, user_id: int) -> None:
+    row = svc.db.get_filter(filter_id)
+    me = svc.db.owner_by_user(user_id)
+    if not row or (row["owner_id"] and (not me or me["id"] != row["owner_id"])):
+        raise ServiceError("That filter does not exist")
+    lists = svc.run_filter(row["query"], user_id)
+    today = svc.today()
+    all_tasks = []
+    lines = []
+    for label, tasks in lists:
+        all_tasks += tasks
+        block = [f"<b>{html.escape(label)}</b> ({len(tasks)})"] if len(lists) > 1 else []
+        block += [views.task_line(t, today) for t in tasks[:30]] or ["—"]
+        if len(tasks) > 30:
+            block.append(f"… and {len(tasks) - 30} more (see the web app)")
+        lines.append("\n".join(block))
+    await reply(message, views.chunk_lines(f"<b>⚲ {html.escape(row['name'])}</b> · <code>{html.escape(row['query'])}</code>",
+                                           lines), kb.open_tasks_keyboard(all_tasks))
+
+
+@restricted
+async def cmd_filters(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    svc = svc_of(context)
+    me = svc.db.owner_by_user(update.effective_user.id)
+    rows = svc.db.list_filters(me["id"] if me else None)
+    lines = [f"• <b>{html.escape(r['name'])}</b>{' (mine)' if r['owner_id'] else ''}: <code>{html.escape(r['query'])}</code>"
+             for r in rows] or ["No saved filters yet."]
+    lines.append("\nTap one to run it, or /filter save &lt;name&gt; | &lt;query&gt; to add one.")
+    await reply(update.message, views.chunk_lines("<b>⚲ Saved filters</b>", lines), kb.filters_keyboard(rows))
+
+
+@restricted
+async def cmd_filter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    svc = svc_of(context)
+    uid = update.effective_user.id
+    me = svc.db.owner_by_user(uid)
+    text = args_text(context)
+    sub, _, rest = text.partition(" ")
+    if not text:
+        raise ServiceError("Usage: /filter <name> · /filter save <name> | <query> · /filter del <name>")
+    if sub.lower() == "save":
+        name, sep, query = rest.partition("|")
+        if not sep or not name.strip() or not query.strip():
+            raise ServiceError("Usage: /filter save <name> | <query>")
+        svc.check_filter(query.strip(), uid)
+        existing = svc.db.find_filter(name.strip(), me["id"] if me else None)
+        fid = svc.db.save_filter(name.strip()[:80], query.strip()[:1000],
+                                 owner_id=existing["owner_id"] if existing else None,
+                                 filter_id=existing["id"] if existing else None)
+        await update.message.reply_text(f"⚲ Filter “{name.strip()}” saved (shared with the team).")
+        await send_filter(update.message, svc, fid, uid)
+        return
+    if sub.lower() in ("del", "delete"):
+        row = svc.db.find_filter(rest.strip(), me["id"] if me else None)
+        if not row:
+            raise ServiceError(f"No filter called '{rest.strip()}'")
+        svc.db.delete_filter(row["id"])
+        await update.message.reply_text(f"⚲ Filter “{row['name']}” deleted.")
+        return
+    row = svc.db.get_filter(int(text)) if text.isdigit() else svc.db.find_filter(text, me["id"] if me else None)
+    if not row:
+        raise ServiceError(f"No filter called '{text}'. /filters lists them.")
+    await send_filter(update.message, svc, row["id"], uid)
+
+
+@restricted
+async def cmd_templates(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    svc = svc_of(context)
+    cat = args_text(context).lower()
+    items = [t for t in te.all_templates(svc.db) if not cat or t.get("category", "").lower() == cat]
+    lines = []
+    for t in items:
+        lines.append(f"• <b>{html.escape(t['name'])}</b> <i>({html.escape(t.get('category', ''))})</i> — "
+                     f"{html.escape(t.get('about', ''))}")
+    lines.append("\nUse one: <code>/template Weekly Review | My week</code> (template | project [| start date]).\n"
+                 "Save a project: <code>/template save Website | Website launch</code>.")
+    await reply(update.message, views.chunk_lines("<b>🧩 Templates</b>", lines))
+
+
+@restricted
+async def cmd_template(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    svc = svc_of(context)
+    user = update.effective_user
+    text = args_text(context)
+    if text.lower().startswith("save "):
+        project, sep, name = text[5:].partition("|")
+        if not sep or not project.strip() or not name.strip():
+            raise ServiceError("Usage: /template save <project> | <template name>")
+        body = te.from_project(svc, project.strip(), name.strip()[:80], "My templates")
+        slug = "my-" + te.slugify(name.strip())
+        svc.db.save_template(slug, name.strip()[:80], "project", body["category"], "list", body, actor_of(update))
+        await update.message.reply_text(f"🧩 Template “{name.strip()}” saved ({len(body['items'])} items). "
+                                        "Use it with /template.")
+        return
+    parts = [p.strip() for p in text.split("|")]
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        raise ServiceError("Usage: /template <template name> | <project> [| start date]. /templates lists them.")
+    wanted = parts[0].lower()
+    tpl = next((t for t in te.all_templates(svc.db) if wanted in (t["slug"], t["name"].lower())), None)
+    if not tpl:
+        raise ServiceError(f"No template called '{parts[0]}'. /templates lists them.")
+    from .parsing import parse_date
+
+    start = (svc._parse(parse_date, parts[2], svc.today()) if len(parts) > 2 and parts[2] else None) or svc.today()
+    me = svc.db.owner_by_user(user.id)
+    plan = te.plan(svc, tpl, parts[1], start, me["name"] if me else svc.cfg.default_owner)
+    _, warnings = te.apply(svc, plan, actor_of(update), update.effective_chat.id, user.id)
+    msg = f"🧩 “{tpl['name']}” added {plan.count} items to project <b>{html.escape(plan.project)}</b>."
+    if plan.filters:
+        msg += "\nFilters added: " + ", ".join(html.escape(f["name"]) for f in plan.filters)
+    if warnings:
+        msg += "\n❗ " + "\n❗ ".join(html.escape(w) for w in warnings[:5])
+    await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
+    project = svc.db.get_project(plan.project)
+    await reply(update.message, project_tree(svc, project))
+
+
+@restricted
+async def cmd_undo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    svc = svc_of(context)
+    row = svc.db.last_undo(actor_of(update))
+    if not row:
+        raise ServiceError("Nothing to undo")
+    msg = svc.undo(row["id"], actor_of(update))
+    await update.message.reply_text(f"↩️ Undone: {msg}.")
+
+
+@restricted
+async def cmd_activity(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    from datetime import timedelta
+
+    svc = svc_of(context)
+    days, who = 1, None
+    for arg in context.args or []:
+        if arg.isdigit():
+            days = max(1, min(90, int(arg)))
+        else:
+            who = arg
+    since = svc.now() - timedelta(days=days)
+    rows = svc.db.activity(actor=who, since=since, limit=80)
+    tz = svc.cfg.timezone
+    lines = [f"{datetime.fromisoformat(r['at']).astimezone(tz).strftime('%d/%m %H:%M')} "
+             f"{html.escape(r['actor'] or '')} · #{r['task_id']} {html.escape((r['title'] or '')[:40])}: "
+             f"{html.escape(r['action'])}" for r in rows] or ["Nothing changed."]
+    title = f"<b>🕘 Activity, last {days} day{'s' if days > 1 else ''}</b>" + (f" · {html.escape(who)}" if who else "")
+    await reply(update.message, views.chunk_lines(title, lines))
+
+
+@restricted
+async def cmd_goals(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    svc = svc_of(context)
+    owner = svc.db.owner_by_user(update.effective_user.id)
+    if not owner:
+        raise ServiceError("Link your Telegram account to an owner first: /owner link <name> me")
+    args = [a.lower() for a in context.args or []]
+    changes = {}
+    if len(args) % 2:
+        raise ServiceError("Usage: /goals [daily N] [weekly N] [vacation on|off]")
+    for key, value in zip(args[::2], args[1::2], strict=True):
+        if key in ("daily", "weekly"):
+            if not value.isdigit():
+                raise ServiceError(f"/goals {key} needs a number")
+            changes[f"{key}_goal"] = min(100, int(value))
+        elif key == "vacation":
+            changes["vacation"] = value in ("on", "yes", "1")
+        else:
+            raise ServiceError("Usage: /goals [daily N] [weekly N] [vacation on|off]")
+    if changes:
+        svc.db.set_owner_settings(owner["id"], **changes)
+        owner = svc.db.owner_by_user(update.effective_user.id)
+    g = svc.goal_status(owner)
+    line = views.goal_line(g) or "No goals set. Example: /goals daily 3 weekly 15"
+    await update.message.reply_text(f"🎯 {html.escape(owner['name'])}: completed today {g['today']}, "
+                                    f"this week {g['week']}.\n{line}")
 
 
 # --------------------------------------------------------- setup commands
@@ -1101,8 +1313,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 t = svc.add_subtask(state["task_id"], text, msg.chat_id, update.effective_user.id, actor_of(update))
                 await show_task(msg, svc, t.id)
             elif kind == "note":
-                svc.db.add_note(state["task_id"], text, actor_of(update))
-                await msg.reply_text(f"📝 Note added to #{state['task_id']}.")
+                told = svc.add_note(state["task_id"], text, actor_of(update))
+                await msg.reply_text(f"📝 Note added to #{state['task_id']}."
+                                     + (f" Told: {', '.join(told)}." if told else ""))
             elif kind == "attach_upload":
                 task_id = parse_task_id(text)
                 att = context.user_data.get("uploads", {}).pop(state["key"], None)
@@ -1224,7 +1437,8 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _, spawned = svc.set_field(task_id, field, _choice_value_to_name(svc, field, value), actor)
         task = svc.require_task(task_id)
         await q.answer("Saved")
-        await edit_or_reply(update, edit_menu_text(svc, task), kb.task_edit_menu(task_id))
+        await edit_or_reply(update, edit_menu_text(svc, task),
+                            kb.task_edit_menu(task_id, svc.last_undo if field == "status" else None))
         for t in spawned:
             await q.message.reply_text(f"🔁 Next occurrence created: #{t.id} due {format_date(t.deadline)}")
     elif head == "ta":
@@ -1259,12 +1473,12 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await reply(q.message, history_text(svc, task_id))
         elif action == "delete":
             await q.answer()
-            await edit_or_reply(update, f"Delete #{task.id} “{html.escape(task.title)}” and all its subtasks, "
-                                        "links, files and notes?", kb.confirm_delete(task_id))
+            await edit_or_reply(update, f"Delete #{task.id} “{html.escape(task.title)}” and its subtasks? "
+                                        "(It can be undone for 30 days.)", kb.confirm_delete(task_id))
         elif action == "delok":
-            svc.delete_task(task_id)
+            undo_id = svc.delete_task(task_id, actor)
             await q.answer("Deleted")
-            await edit_or_reply(update, f"🗑 Task #{task_id} deleted.")
+            await edit_or_reply(update, f"🗑 Task #{task_id} deleted.", kb.undo_button(undo_id))
 
     # ---------------------------------------------------------- rename
     elif head == "rn":
@@ -1281,6 +1495,14 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer()
         await q.message.reply_text(f"✏️ Send the new name for {entity} '{row['name']}' (or /cancel).")
 
+    elif head == "u":
+        msg = svc.undo(int(parts[1]), actor)
+        await q.answer("Undone")
+        await edit_or_reply(update, f"↩️ Undone: {html.escape(msg)}.")
+    elif head == "fl":
+        await q.answer()
+        await send_filter(q.message, svc, int(parts[1]), update.effective_user.id)
+
     # ---------------------------------------------------------- drafts
     elif head == "dc":
         did = parts[1]
@@ -1289,6 +1511,8 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         context.user_data.get("drafts", {}).pop(did, None)
         await q.answer("Task created")
         await edit_or_reply(update, "✅ Task created\n\n" + views.task_card(svc, task), kb.task_actions(task))
+        if draft.warnings:
+            await q.message.reply_text("❗ " + "\n❗ ".join(draft.warnings))
     elif head == "dx":
         context.user_data.get("drafts", {}).pop(parts[1], None)
         await q.answer("Cancelled")
@@ -1387,10 +1611,15 @@ async def job_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def job_digest(context: ContextTypes.DEFAULT_TYPE) -> None:
     svc = svc_of(context)
     today = svc.today()
-    text = views.digest_text(svc)
+    base = views.digest_text(svc)
     for chat in svc.db.digest_chats():
         if chat["last_digest"] == today.isoformat():
             continue
+        text = base
+        owner = svc.db.owner_by_user(chat["chat_id"])
+        goal = views.goal_line(svc.goal_status(owner)) if owner else None
+        if goal:
+            text = (text + "\n\n" if text else f"☀️ <b>Daily digest — {today.strftime('%A %d/%m/%Y')}</b>\n\n") + goal
         if text:
             try:
                 await context.bot.send_message(chat["chat_id"], text, parse_mode=ParseMode.HTML,
@@ -1399,6 +1628,28 @@ async def job_digest(context: ContextTypes.DEFAULT_TYPE) -> None:
                 log.warning("Could not send digest to %s: %s", chat["chat_id"], exc)
                 continue
         svc.db.mark_digest_sent(chat["chat_id"], today)
+
+
+async def job_notifications(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send queued notifications (assignments, completions, mentions, status changes), holding them during
+    the person's quiet hours."""
+    svc = svc_of(context)
+    for n in svc.db.pending_notifications():
+        if svc.in_quiet_hours(n["chat_id"]):
+            continue
+        try:
+            await context.bot.send_message(n["chat_id"], n["text"], parse_mode=ParseMode.HTML,
+                                           disable_web_page_preview=True,
+                                           reply_markup=kb.undo_button(None, n["task_id"]) if n["task_id"] else None)
+        except Exception as exc:  # noqa: BLE001 - a blocked bot or a wrong id must not stop the others
+            log.warning("Could not send notification %s: %s", n["id"], exc)
+        svc.db.mark_notification_sent(n["id"])
+
+
+async def job_purge(context: ContextTypes.DEFAULT_TYPE) -> None:
+    n = svc_of(context).purge_deleted()
+    if n:
+        log.info("Purged %s deleted tasks older than the undo window", n)
 
 
 async def job_hub_access(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1444,7 +1695,9 @@ def build_application(cfg: Config, svc: Optional[TaskService] = None, bot=None) 
         "notes": cmd_notes, "history": cmd_history, "delete": cmd_delete, "owners": cmd_owners,
         "owner": cmd_owner, "projects": cmd_projects, "project": cmd_project, "features": cmd_features,
         "feature": cmd_feature, "folders": cmd_folders, "folder": cmd_folder, "digest": cmd_digest,
-        "export": cmd_export, "whoami": cmd_whoami,
+        "export": cmd_export, "whoami": cmd_whoami, "upcoming": cmd_upcoming, "filters": cmd_filters,
+        "filter": cmd_filter, "templates": cmd_templates, "template": cmd_template, "undo": cmd_undo,
+        "activity": cmd_activity, "goals": cmd_goals,
     }
     for name, handler in commands.items():
         app.add_handler(CommandHandler(name, handler))
@@ -1456,6 +1709,8 @@ def build_application(cfg: Config, svc: Optional[TaskService] = None, bot=None) 
 
     app.job_queue.run_repeating(job_reminders, interval=cfg.reminder_interval, first=10)
     app.job_queue.run_repeating(job_hub_access, interval=hub_access.REFRESH_SECONDS, first=1)
+    app.job_queue.run_repeating(job_notifications, interval=60, first=20)
+    app.job_queue.run_daily(job_purge, time=time(3, 30, tzinfo=cfg.timezone))
     app.job_queue.run_daily(job_digest, time=time(cfg.digest_time.hour, cfg.digest_time.minute,
                                                    tzinfo=cfg.timezone))
     return app

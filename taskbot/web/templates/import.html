@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}Import CSV{% endblock %}
+{% block content %}
+<h1>Import tasks from CSV</h1>
+{% if not report %}
+<section class="card">
+  <p>Use the same columns as <a href="/export">the export</a>: <code>title</code> is required; <code>priority status owner deadline project feature folder parent tags recurrence links due_time description</code> are optional.
+     “;” or “,” separated. <code>parent</code> refers to the <code>id</code> column of another row of the same file.
+     Missing owners, projects, features and folders are created. You see a preview first: nothing is saved until you confirm.</p>
+  <form method="post" action="/import" enctype="multipart/form-data" class="row">{{ hidden(csrf) }}
+    <input type="file" name="file" accept=".csv,text/csv" required><button class="btn primary">Preview</button></form>
+</section>
+{% else %}
+<section class="card">
+  <h2>Preview <small>{{ report.rows }} rows</small></h2>
+  {% if report.errors %}<div class="flash bad">Fix these lines and upload again; nothing was imported:<br>{% for e in report.errors %}❗ {{ e }}<br>{% endfor %}</div>{% endif %}
+  {% for kind, names in report.new.items() if names %}<p>New {{ kind }}{{ 's' if names|length > 1 }}: <b>{{ names|join(', ') }}</b></p>{% endfor %}
+  <table class="list">
+    <tr><th>Line</th><th>Title</th><th>Priority</th><th>Status</th><th>Owner</th><th>Deadline</th><th>Project</th><th>Tags</th></tr>
+    {% for t in report.tasks[:200] %}
+    <tr><td>{{ t.line }}</td><td>{{ t.title }}{% if t.parent %} <small class="hint">sub of {{ t.parent }}</small>{% endif %}</td><td>{{ t.priority.icon }}</td><td>{{ t.status.label }}</td><td>{{ t.owner }}</td>
+      <td>{{ fmt(t.deadline) if t.deadline else '—' }}{% if t.due_time %} {{ t.due_time }}{% endif %}{% if t.recurrence %} 🔁{% endif %}</td><td>{{ t.project }}{% if t.feature %} / {{ t.feature }}{% endif %}</td><td>{{ t.tags|join(' ') }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if not report.errors and report.tasks %}
+  <form method="post" action="/import" class="row">{{ hidden(csrf) }}<input type="hidden" name="confirm" value="1">
+    <textarea name="csv_text" hidden>{{ csv_text }}</textarea>
+    <button class="btn primary">Import {{ report.tasks|length }} tasks</button> <a class="btn" href="/import">Cancel</a></form>
+  {% else %}<p><a class="btn" href="/import">Upload another file</a></p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

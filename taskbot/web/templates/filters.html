@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}Filters{% endblock %}
+{% block content %}
+<h1>Filters <small>saved searches, shared with the team unless marked personal</small></h1>
+<section class="card">
+  <table class="list">
+    <tr><th>Name</th><th>Query</th><th></th></tr>
+    {% for f in filters %}
+    <tr><td>{% if f.color %}<i class="dot" style="background:{{ f.color }}"></i> {% endif %}<a href="/filters/{{ f.id }}"><b>{{ f.name }}</b></a>{% if f.favourite %} ★{% endif %}{% if f.owner_id %} <small>personal</small>{% endif %}</td>
+      <td><code>{{ f.query }}</code></td>
+      <td class="right"><a class="btn small" href="/filters?edit={{ f.id }}#edit" onclick="return editFilter(this)" data-id="{{ f.id }}" data-name="{{ f.name }}" data-query="{{ f.query }}" data-color="{{ f.color or '' }}" data-fav="{{ f.favourite }}" data-private="{{ 1 if f.owner_id else 0 }}">edit</a>
+        <form method="post" action="/filters/{{ f.id }}/delete" class="inline" onsubmit="return confirm('Delete filter {{ f.name }}?')">{{ hidden(csrf) }}<button class="link">delete</button></form></td></tr>
+    {% else %}<tr><td colspan="3" class="empty">No filters yet.</td></tr>{% endfor %}
+  </table>
+</section>
+
+<section class="card" id="edit">
+  <h2>New filter</h2>
+  {% if errors %}<div class="flash bad">{% for e in errors %}❗ {{ e }}<br>{% endfor %}</div>{% endif %}
+  <form method="post" action="/filters" class="form" id="filterform">{{ hidden(csrf) }}
+    <input type="hidden" name="id" value="{{ values.id or '' }}">
+    <label>Name <input name="name" value="{{ values.name or '' }}" required maxlength="80"></label>
+    <label class="wide">Query <input name="query" value="{{ values.query or '' }}" required placeholder="owner: me & (overdue | next 7 days)"></label>
+    <label>Colour <select name="color">{% for c in COLORS %}<option value="{{ c }}" {% if values.color == c %}selected{% endif %}>{{ c or 'none' }}</option>{% endfor %}</select></label>
+    <label><span><input type="checkbox" name="favourite" value="1" {% if values.favourite == '1' %}checked{% endif %}> Favourite (always in the sidebar)</span></label>
+    <label><span><input type="checkbox" name="private" value="1" {% if values.private == '1' %}checked{% endif %} {% if not owner %}disabled{% endif %}> Personal (only for me)</span></label>
+    <div class="actions wide"><button class="btn primary">Save filter</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>How to write a query</h2>
+  <p>Combine terms with <code>&amp;</code> (and), <code>|</code> (or), <code>!</code> (not) and parentheses. A comma makes several lists in one filter.
+     Lists show open tasks unless the query names a status (or <code>all</code>, <code>closed</code>).</p>
+  <table class="list">
+    <tr><td><code>today</code> <code>tomorrow</code> <code>overdue</code> <code>no date</code> <code>next 7 days</code> <code>this week</code> <code>next week</code></td><td>deadline</td></tr>
+    <tr><td><code>due before: 31/12</code> <code>due after: today</code> <code>date: friday</code></td><td>deadline compared with a date</td></tr>
+    <tr><td><code>p0</code> <code>p1</code> <code>p2</code> <code>p3</code> <code>p9</code></td><td>priority (0 Critical … 3 Low, 9 Undefined)</td></tr>
+    <tr><td><code>#client</code></td><td>tag</td></tr>
+    <tr><td><code>project: Website</code> <code>feature: Checkout</code> <code>folder: Work</code></td><td>where it is</td></tr>
+    <tr><td><code>owner: me</code> <code>owner: Anna</code> <code>owner: none</code></td><td>who owns it (<i>me</i> needs your Telegram account linked to an owner)</td></tr>
+    <tr><td><code>status: waiting</code> <code>open</code> <code>closed</code> <code>all</code></td><td>status</td></tr>
+    <tr><td><code>created: 7 days</code> <code>recurring</code> <code>subtask</code> <code>info</code> <code>has time</code></td><td>other</td></tr>
+    <tr><td><code>urgent</code> <code>important</code></td><td>the Eisenhower Matrix rules</td></tr>
+    <tr><td><code>search: invoice</code></td><td>words in title, description or notes</td></tr>
+  </table>
+</section>
+<script>
+function editFilter(a) {
+  var f = document.getElementById("filterform"), d = a.dataset;
+  f.id.value = d.id; f.name.value = d.name; f.query.value = d.query; f.color.value = d.color;
+  f.favourite.checked = d.fav === "1"; if (!f.private.disabled) f.private.checked = d.private === "1";
+  document.querySelector("#edit h2").textContent = "Edit filter " + d.name; f.name.focus();
+  location.hash = "edit"; return false;
+}
+</script>
+{% endblock %}

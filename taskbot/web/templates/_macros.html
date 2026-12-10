@@ -1,10 +1,13 @@
-{% macro task_row(t, csrf, today, back) -%}
-<li class="task {% if t.is_closed %}closed{% endif %}">
+{% macro task_row(t, csrf, today, back, select=False, drag=False) -%}
+<li class="task {% if t.is_closed %}closed{% endif %} {% if t.is_info %}info{% endif %}" data-id="{{ t.id }}" {% if drag %}draggable="true"{% endif %}>
   <div class="line1">
-    <span class="prio" title="{{ t.priority.label }}">{{ t.priority.icon }}</span>
+    {% if select %}<input type="checkbox" name="ids" value="{{ t.id }}" form="bulkform" class="pick" title="Select for bulk edit">{% endif %}
+    {% if drag %}<span class="grip" title="Drag to reorder">⋮⋮</span>{% endif %}
+    {% if t.is_info %}<span class="prio" title="Information item">ℹ️</span>
+    {% else %}<span class="prio" title="{{ t.priority.label }}">{{ t.priority.icon }}</span>{% endif %}
     <a class="id" href="/tasks/{{ t.id }}">#{{ t.id }}</a>
     <a class="title" href="/tasks/{{ t.id }}">{{ t.title }}</a>
-    {% if not t.is_closed %}
+    {% if not t.is_closed and not t.is_info %}
     <form method="post" action="/tasks/{{ t.id }}/status" class="quick">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="5">
       <input type="hidden" name="back" value="{{ back }}">
@@ -13,15 +16,44 @@
     {% endif %}
   </div>
   <div class="meta">
-    <span class="{% if t.deadline and t.deadline < today and not t.is_closed %}late{% elif t.deadline == today %}due{% endif %}">{{ badge(t, today) }}</span>
-    · {{ t.status.icon }} {{ t.status.label }}
+    {% if not t.is_info %}<span class="{% if t.deadline and t.deadline < today and not t.is_closed %}late{% elif t.deadline == today %}due{% endif %}">{{ badge(t, today) }}{% if t.due_time %} {{ t.due_time }}{% endif %}</span>
+    · {{ t.status.icon }} {{ t.status.label }}{% endif %}
     {% if t.owner %}· 👤 {{ t.owner }}{% endif %}
     {% if t.project %}· 📁 {{ t.project }}{% if t.feature %} / {{ t.feature }}{% endif %}{% endif %}
     {% if t.folder %}· 🗄 {{ t.folder }}{% endif %}
-    {% for tag in t.tags %}<a class="tag" href="/tasks?tag={{ tag|urlencode }}">#{{ tag }}</a>{% endfor %}
-    {% if t.recurrence %}· 🔁 {{ t.recurrence }}{% endif %}
+    {% for tag in t.tags %}<a class="tag" href="/tasks?view=all&amp;tag={{ tag|urlencode }}">#{{ tag }}</a>{% endfor %}
+    {% if t.recurrence %}· 🔁 {{ describe_rule(t.recurrence) }}{% endif %}
   </div>
 </li>
 {%- endmacro %}
 
 {% macro hidden(csrf) -%}<input type="hidden" name="csrf" value="{{ csrf }}">{%- endmacro %}
+
+{% macro display(group, sort, action, keep) -%}
+<details class="display">
+  <summary>⚙ Display: {{ GROUPS[group] }} · {{ SORTS[sort] }}</summary>
+  <form method="get" action="{{ action }}" class="row">
+    {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label>Group by <select name="group">{% for k, v in GROUPS.items() %}<option value="{{ k }}" {% if k == group %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+    <label>Sort by <select name="sort">{% for k, v in SORTS.items() %}<option value="{{ k }}" {% if k == sort %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+    <button class="btn">Apply</button> <span class="hint">Remembered for this view.</span>
+  </form>
+</details>
+{%- endmacro %}
+
+{% macro bulkbar(csrf, back, owners, projects) -%}
+<form method="post" action="/bulk" id="bulkform" class="bulkbar">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
+  <b><span id="bulkcount">Tick tasks</span></b>
+  <select name="action" aria-label="Bulk action">
+    <option value="status">Set status →</option><option value="priority">Set priority →</option>
+    <option value="owner">Assign to →</option><option value="deadline">Set deadline →</option>
+    <option value="move">Move to project[/feature] →</option><option value="tag">Add tag →</option>
+    <option value="untag">Remove tag →</option><option value="delete">Delete</option>
+  </select>
+  <input name="value" placeholder="e.g. done · p1 · Anna · friday · Website/Checkout · client" list="bulkvalues">
+  <datalist id="bulkvalues">{% for s in Status %}<option value="{{ s.label }}">{% endfor %}{% for o in owners %}<option value="{{ o.name }}">{% endfor %}{% for p in projects %}<option value="{{ p.name }}">{% endfor %}</datalist>
+  <button class="btn primary">Apply to ticked</button>
+  <label class="hint"><input type="checkbox" id="pickall"> all</label>
+</form>
+{%- endmacro %}
