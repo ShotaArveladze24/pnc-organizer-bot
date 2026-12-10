@@ -36,6 +36,41 @@ Alternative with Docker: `docker compose up -d --build` (uses the same `.env`, d
 
 Tests: `pip install -r requirements.txt pytest && python -m pytest taskbot/tests`
 
+## Web app (through Pineapple Hub)
+
+The same tasks can be managed in the browser: lists with filters and search, today / week / overdue / no date /
+high-priority views, the Eisenhower Matrix, a month calendar, a task page (status buttons, edit every field at
+once, subtasks, reminders, links, files, notes, history), Setup (owners with their Telegram ID, projects,
+features, folders: add, rename, delete), statistics, tags, the daily digest switch and the CSV export.
+
+The web app does not have its own login: it is opened from Pineapple Hub (the `mini-pineapple` repository),
+which logs people in with their Telegram ID and decides who may use which app (Admin → Access). Every request
+must carry the hub's link key (`HUB_SECRET` in `.env`, written by the hub when it registers the app); without
+it the app answers 403. Changes made on the web are recorded in the task history as "<name> (web)".
+
+With `HUB_SECRET` set, the bot follows the same list: once it has reached the hub, the people allowed in
+Admin → Access (and the hub Admin's Telegram ID) may use it, removals included, within a minute.
+`TASKBOT_ALLOWED_USERS` is used only until the hub answers.
+
+Files stay on Telegram: the web app downloads them through the bot, and an upload is sent by the bot to the
+uploader's own chat (that is how Telegram stores it), then attached to the task. Up to 20 MB.
+
+Install on the Pi (services of the Pi user, no sudo needed to restart them; the web app listens on
+127.0.0.1:8002 only):
+
+```bash
+bash deploy/install-user-services.sh
+# once, to move the bot from the system service too (then ./deploy/update.sh needs no sudo):
+sudo systemctl disable --now pnc-organizer-bot && bash deploy/install-user-services.sh
+```
+
+| Action      | Command                                                       |
+|-------------|---------------------------------------------------------------|
+| Logs        | `journalctl --user -u pnc-organizer-web -f` (bot: `-u pnc-organizer-bot`) |
+| Restart     | `systemctl --user restart pnc-organizer-web pnc-organizer-bot` |
+
+Run locally for development: `HUB_SECRET=dev python -m taskbot.web` and send the header `X-Hub-Secret: dev`.
+
 ## Data model
 
 ```
@@ -101,7 +136,8 @@ Owner    — managed list (/owner); default "PNC"; optionally linked to a Telegr
 
 * Subtasks with progress (`/sub`), recurring tasks (`/repeat <id> weekly`: completing it creates the next occurrence
   with tags, links and relative reminders), notes (`/note`, `/notes`), change history (`/history`), daily digest
-  (`/digest on`), statistics (`/stats`), CSV export (`/export`), multi-user access via `TASKBOT_ALLOWED_USERS`.
+  (`/digest on`), statistics (`/stats`), CSV export (`/export`), multi-user access via `TASKBOT_ALLOWED_USERS`
+  or, behind Pineapple Hub, its Admin → Access page.
 
 ## Configuration
 

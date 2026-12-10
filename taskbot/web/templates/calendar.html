@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Calendar{% endblock %}
+{% block content %}
+<h1 class="calhead">
+  <a class="btn" href="/calendar?month={{ prev }}" title="Previous month">◀</a>
+  {{ first.strftime('%B %Y') }}
+  <a class="btn" href="/calendar?month={{ next }}" title="Next month">▶</a>
+  <a class="btn small" href="/calendar">Today</a>
+</h1>
+<p class="hint">Days with open tasks show how many are due. Tap a day to list them.</p>
+<table class="cal">
+  <thead><tr>{% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<th>{{ d }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for week in weeks %}<tr>
+    {% for d in week %}
+    <td class="{% if d.month != first.month %}other{% endif %} {% if d == today %}today{% endif %} {% if counts.get(d) and d < today %}late{% endif %}">
+      <a href="/tasks?view=day&amp;day={{ d.isoformat() }}">
+        <span class="n">{{ d.day }}</span>
+        {% if counts.get(d) %}<span class="count">•{{ counts[d] }}</span>{% endif %}
+      </a>
+    </td>
+    {% endfor %}
+  </tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}

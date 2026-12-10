@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit #" ~ task.id if task else "New task" }}{% endblock %}
+{% block content %}
+<h1>{% if task %}Edit <a href="/tasks/{{ task.id }}">#{{ task.id }}</a>{% else %}New task{% if parent %} <small>subtask of #{{ parent.id }} {{ parent.title }}</small>{% endif %}{% endif %}</h1>
+{% if errors %}<div class="flash bad">Nothing was saved:<br>{% for e in errors %}{{ e }}<br>{% endfor %}</div>{% endif %}
+<form method="post" class="card form" action="{{ '/tasks/' ~ task.id ~ '/edit' if task else '/tasks/new' }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if parent %}<input type="hidden" name="parent" value="{{ parent.id }}">{% endif %}
+  <label class="wide">Title <input name="title" value="{{ values.title or '' }}" required maxlength="500" autofocus></label>
+  <label class="wide">Description <textarea name="description" rows="3">{{ values.description or '' }}</textarea></label>
+  <label>Priority <select name="priority">
+    {% for p in Priority %}<option value="{{ p.value }}" {% if values.priority == p.value|string %}selected{% endif %}>{{ p.icon }} {{ p.label }}</option>{% endfor %}</select></label>
+  <label>Status <select name="status">
+    {% for s in Status %}<option value="{{ s.value }}" {% if values.status == s.value|string %}selected{% endif %}>{{ s.icon }} {{ s.label }}</option>{% endfor %}</select></label>
+  <label>Owner <select name="owner">
+    {% for o in owners %}<option {% if values.owner|lower == o.name|lower %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+  <label>Deadline <input name="deadline" value="{{ values.deadline or '' }}" placeholder="DD/MM/YYYY, tomorrow, +3d, monday; empty = none"></label>
+  <label>Project <select name="project" id="project">
+    {% for p in projects %}<option {% if values.project|lower == p.name|lower %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+  <label>Feature <select name="feature" id="feature"><option value="">(none)</option>
+    {% for f in features %}<option value="{{ f.name }}" data-project="{{ f.project_name }}" {% if values.feature|lower == f.name|lower and values.project|lower == f.project_name|lower %}selected{% endif %}>{{ f.name }}</option>{% endfor %}</select></label>
+  <label>Folder <select name="folder"><option value="">(none)</option>
+    {% for f in folders %}<option {% if values.folder|lower == f.name|lower %}selected{% endif %}>{{ f.name }}</option>{% endfor %}</select></label>
+  <label>Tags <input name="tags" value="{{ values.tags or '' }}" placeholder="work urgent"></label>
+  <label>Repeats <select name="recurrence"><option value="">no</option>
+    {% for r in RECURRENCES %}<option {% if values.recurrence == r %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+  {% if task %}<label>Parent task <input name="parent" value="{{ values.parent or '' }}" placeholder="task id, empty = top level" inputmode="numeric"></label>{% endif %}
+  {% if not task %}<label class="wide">Links <textarea name="links" rows="2" placeholder="one or more https:// links (optional)">{{ values.links or '' }}</textarea></label>{% endif %}
+  <div class="actions wide">
+    <button class="btn primary">{{ "Save" if task else "Create task" }}</button>
+    <a class="btn" href="{{ '/tasks/' ~ task.id if task else '/tasks' }}">Cancel</a>
+  </div>
+  {% if task %}<p class="hint wide">All values are checked first: if one is wrong, nothing changes. Changing the project moves the subtasks too.</p>{% endif %}
+</form>
+<script>
+(function () {
+  var project = document.getElementById("project"), feature = document.getElementById("feature");
+  function only() {
+    var p = project.value.toLowerCase();
+    Array.prototype.forEach.call(feature.options, function (o) {
+      var show = !o.dataset.project || o.dataset.project.toLowerCase() === p;
+      o.hidden = !show; if (!show && o.selected) feature.value = "";
+    });
+  }
+  project.addEventListener("change", only); only();
+})();
+</script>
+{% endblock %}

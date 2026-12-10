@@ -1,0 +1,16 @@
+# The Telegram bot as a service of the Pi user: restarting it needs no sudo (also from the
+# Pineapple Hub Admin menu). Installed by deploy/install-user-services.sh into
+# ~/.config/systemd/user/pnc-organizer-bot.service. Logs: journalctl --user -u pnc-organizer-bot -f
+[Unit]
+Description=PNC Organizer Telegram bot
+After=network-online.target
+
+[Service]
+WorkingDirectory=__DIR__
+EnvironmentFile=__DIR__/.env
+ExecStart=__DIR__/.venv/bin/python -m taskbot
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,27 @@
+{% macro task_row(t, csrf, today, back) -%}
+<li class="task {% if t.is_closed %}closed{% endif %}">
+  <div class="line1">
+    <span class="prio" title="{{ t.priority.label }}">{{ t.priority.icon }}</span>
+    <a class="id" href="/tasks/{{ t.id }}">#{{ t.id }}</a>
+    <a class="title" href="/tasks/{{ t.id }}">{{ t.title }}</a>
+    {% if not t.is_closed %}
+    <form method="post" action="/tasks/{{ t.id }}/status" class="quick">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="5">
+      <input type="hidden" name="back" value="{{ back }}">
+      <button title="Mark as completed">✓</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="meta">
+    <span class="{% if t.deadline and t.deadline < today and not t.is_closed %}late{% elif t.deadline == today %}due{% endif %}">{{ badge(t, today) }}</span>
+    · {{ t.status.icon }} {{ t.status.label }}
+    {% if t.owner %}· 👤 {{ t.owner }}{% endif %}
+    {% if t.project %}· 📁 {{ t.project }}{% if t.feature %} / {{ t.feature }}{% endif %}{% endif %}
+    {% if t.folder %}· 🗄 {{ t.folder }}{% endif %}
+    {% for tag in t.tags %}<a class="tag" href="/tasks?tag={{ tag|urlencode }}">#{{ tag }}</a>{% endfor %}
+    {% if t.recurrence %}· 🔁 {{ t.recurrence }}{% endif %}
+  </div>
+</li>
+{%- endmacro %}
+
+{% macro hidden(csrf) -%}<input type="hidden" name="csrf" value="{{ csrf }}">{%- endmacro %}

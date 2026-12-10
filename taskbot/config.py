@@ -31,6 +31,10 @@ class Config:
     digest_time: time = time(8, 0)
     reminder_interval: int = 60
     fetch_link_titles: bool = True
+    # Pineapple Hub (see README): the web app's link key, and where the bot asks who may use it
+    hub_secret: str = ""
+    hub_url: str = "http://127.0.0.1:8100"
+    hub_app_slug: str = "pnc"
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -48,4 +52,7 @@ class Config:
             digest_time=_parse_time(env.get("TASKBOT_DIGEST_TIME", "08:00")),
             reminder_interval=int(env.get("TASKBOT_REMINDER_INTERVAL", "60")),
             fetch_link_titles=env.get("TASKBOT_FETCH_LINK_TITLES", "1").lower() in ("1", "true", "yes"),
+            hub_secret=env.get("HUB_SECRET", "").strip(),
+            hub_url=env.get("HUB_URL", "http://127.0.0.1:8100").strip(),
+            hub_app_slug=env.get("HUB_APP_SLUG", "pnc").strip(),
         )

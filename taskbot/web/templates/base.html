@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}PNC Organizer{% endblock %} · PNC Organizer</title>
+<link rel="stylesheet" href="/static/style.css?v=1">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/tasks">🗂 PNC Organizer</a>
+  <nav>
+    <a href="/tasks" {% if path.startswith('/tasks') and path != '/tasks/new' %}class="on"{% endif %}>Tasks</a>
+    <a href="/matrix" {% if path == '/matrix' %}class="on"{% endif %}>Matrix</a>
+    <a href="/calendar" {% if path == '/calendar' %}class="on"{% endif %}>Calendar</a>
+    <a href="/setup" {% if path == '/setup' %}class="on"{% endif %}>Setup</a>
+    <a href="/more" {% if path == '/more' %}class="on"{% endif %}>More</a>
+    <a class="new" href="/tasks/new">＋ New task</a>
+  </nav>
+  <div class="who">
+    <span>{{ me.name or "Admin" }}</span>
+    <a href="/hub" title="Switch app">🔀 Apps</a>
+    <a href="/hub/logout">Log out</a>
+  </div>
+</header>
+<main>
+{% if flash %}<div class="flash {% if flash.startswith('❗') %}bad{% endif %}">{{ flash }}</div>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

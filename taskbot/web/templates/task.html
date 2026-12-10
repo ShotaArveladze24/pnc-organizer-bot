@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_row, hidden %}
+{% block title %}#{{ task.id }} {{ task.title }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1><span title="{{ task.priority.label }}">{{ task.priority.icon }}</span> #{{ task.id }} {{ task.title }}</h1>
+  {% if parent %}<p class="hint">Subtask of <a href="/tasks/{{ parent.id }}">#{{ parent.id }} {{ parent.title }}</a></p>{% endif %}
+  <dl class="fields">
+    <dt>Status</dt><dd>{{ task.status.icon }} {{ task.status.label }}</dd>
+    <dt>Priority</dt><dd>{{ task.priority.label }}</dd>
+    <dt>Deadline</dt><dd class="{% if task.deadline and task.deadline < today and not task.is_closed %}late{% endif %}">{{ badge(task, today) }}</dd>
+    <dt>Owner</dt><dd>{{ task.owner or "—" }}</dd>
+    <dt>Project</dt><dd><a href="/tasks?project={{ (task.project or '')|urlencode }}">{{ task.project or "—" }}</a>{% if task.feature %} / {{ task.feature }}{% endif %}</dd>
+    <dt>Folder</dt><dd>{{ task.folder or "—" }}</dd>
+    <dt>Tags</dt><dd>{% for tag in task.tags %}<a class="tag" href="/tasks?tag={{ tag|urlencode }}">#{{ tag }}</a> {% else %}—{% endfor %}</dd>
+    <dt>Repeats</dt><dd>{{ task.recurrence or "no" }}</dd>
+    {% if task.description %}<dt>Description</dt><dd class="desc">{{ task.description }}</dd>{% endif %}
+    <dt>Created</dt><dd>{{ task.created_at.strftime('%d/%m/%Y') if task.created_at else "—" }}{% if task.completed_at %} · completed {{ task.completed_at.strftime('%d/%m/%Y') }}{% endif %}</dd>
+  </dl>
+  <div class="bar">
+    <a class="btn primary" href="/tasks/{{ task.id }}/edit">✏️ Edit</a>
+    {% for s, label in [(5, '✅ Done'), (1, '▶️ Start'), (2, '⏸ Postpone'), (4, '👥 Waiting'), (0, '⏳ To start')] %}
+      {% if task.status.value != s %}
+      <form method="post" action="/tasks/{{ task.id }}/status" class="inline">{{ hidden(csrf) }}
+        <input type="hidden" name="status" value="{{ s }}"><button class="btn">{{ label }}</button></form>
+      {% endif %}
+    {% endfor %}
+    <form method="post" action="/tasks/{{ task.id }}/delete" class="inline"
+          onsubmit="return confirm('Delete task #{{ task.id }} and its subtasks, notes, links and reminders? This cannot be undone.')">{{ hidden(csrf) }}
+      <button class="btn danger">🗑 Delete</button></form>
+  </div>
+</div>
+
+<section class="card" id="subtasks">
+  <h2>Subtasks {% if subtasks %}<small>{{ subtasks|selectattr('is_closed')|list|length }}/{{ subtasks|length }} done</small>{% endif %}</h2>
+  {% if subtasks %}<ul class="tasks">{% for t in subtasks %}{{ task_row(t, csrf, today, '/tasks/' ~ task.id) }}{% endfor %}</ul>{% endif %}
+  <form method="post" action="/tasks/{{ task.id }}/subtask" class="row">{{ hidden(csrf) }}
+    <input name="title" placeholder="New subtask title" required><button class="btn">Add</button>
+    <a class="btn" href="/tasks/new?parent={{ task.id }}">With more fields…</a>
+  </form>
+</section>
+
+<section class="card" id="reminders">
+  <h2>Reminders</h2>
+  <ul class="plain">
+  {% for r, text in reminders %}
+    <li>{% if r.sent_at %}✔️ sent{% else %}⏰{% endif %} {{ text }}
+      <form method="post" action="/tasks/{{ task.id }}/reminder/{{ r.id }}/delete" class="inline">{{ hidden(csrf) }}<button class="link">remove</button></form></li>
+  {% else %}<li class="empty">No reminders.</li>{% endfor %}
+  </ul>
+  <form method="post" action="/tasks/{{ task.id }}/reminder" class="row">{{ hidden(csrf) }}
+    <input name="spec" placeholder="-1d, -2h, in 2h, tomorrow 10:00, 25/11/2026 14:30" required><button class="btn">Add</button>
+  </form>
+  <p class="hint">Sent by the bot to the chat where the task was created and to the owner's linked Telegram account.</p>
+</section>
+
+<section class="card" id="links">
+  <h2>Links</h2>
+  <ul class="plain">
+  {% for l in links %}
+    <li>{{ '📄' if l.kind == 'drive' else '🔗' }} <a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.title or l.url }}</a> <small>{{ l.kind }}</small>
+      <form method="post" action="/tasks/{{ task.id }}/link/{{ l.id }}/delete" class="inline">{{ hidden(csrf) }}<button class="link">remove</button></form></li>
+  {% else %}<li class="empty">No links.</li>{% endfor %}
+  </ul>
+  <form method="post" action="/tasks/{{ task.id }}/link" class="row">{{ hidden(csrf) }}
+    <input name="url" type="url" placeholder="https://… (Google Drive links are marked as Drive)" required>
+    <input name="title" placeholder="title (optional, Drive only)"><button class="btn">Add</button>
+  </form>
+</section>
+
+<section class="card" id="files">
+  <h2>Files</h2>
+  <ul class="plain">
+  {% for a in attachments %}
+    <li>📎 <a href="/tasks/{{ task.id }}/files/{{ a.id }}">{{ a.file_name or a.kind }}</a> <small>{{ a.kind }}</small>
+      <form method="post" action="/tasks/{{ task.id }}/files/{{ a.id }}/delete" class="inline"
+            onsubmit="return confirm('Remove this file from the task?')">{{ hidden(csrf) }}<button class="link">remove</button></form></li>
+  {% else %}<li class="empty">No files.</li>{% endfor %}
+  </ul>
+  {% if can_upload %}
+  <form method="post" action="/tasks/{{ task.id }}/attach" enctype="multipart/form-data" class="row">{{ hidden(csrf) }}
+    <input type="file" name="file" required><button class="btn">Upload</button>
+  </form>
+  <p class="hint">Files are kept on Telegram, like the ones sent to the bot (up to 20 MB): the bot also sends you a copy in your chat.</p>
+  {% else %}
+  <p class="hint">To upload from here, link your Telegram ID in the hub. You can always send the file to @pnc_organizer_bot with caption <code>#{{ task.id }}</code>.</p>
+  {% endif %}
+</section>
+
+<section class="card" id="notes">
+  <h2>Notes</h2>
+  <ul class="plain">
+  {% for n in notes %}<li><small>{{ n.created_at.strftime('%d/%m/%Y %H:%M') }} · {{ n.author or '' }}</small><div class="desc">{{ n.text }}</div></li>
+  {% else %}<li class="empty">No notes.</li>{% endfor %}
+  </ul>
+  <form method="post" action="/tasks/{{ task.id }}/note" class="col">{{ hidden(csrf) }}
+    <textarea name="text" rows="2" placeholder="Write a note" required></textarea><button class="btn">Add note</button>
+  </form>
+</section>
+
+<details class="card" id="history">
+  <summary><h2>History</h2></summary>
+  <ul class="plain small">
+  {% for h in history %}<li>{{ h.at[:16].replace('T', ' ') }} UTC · {{ h.actor or '' }} · {{ h.action }}</li>{% endfor %}
+  </ul>
+</details>
+{% endblock %}

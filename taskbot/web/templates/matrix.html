@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_row %}
+{% block title %}Eisenhower Matrix{% endblock %}
+{% block content %}
+<h1>Eisenhower Matrix <small>open tasks · important = priority 0/1 · urgent = due within {{ urgent_days }} days or overdue</small></h1>
+<div class="matrix">
+  {% for q, (name, hint) in QUADRANTS.items() %}
+  <section class="quad {{ q|lower }}">
+    <h2>{{ q }} · {{ name }} <small>{{ hint }} · {{ matrix[q]|length }}</small></h2>
+    {% if matrix[q] %}
+    <ul class="tasks">{% for t in matrix[q] %}{{ task_row(t, csrf, today, '/matrix') }}{% endfor %}</ul>
+    {% else %}<p class="empty">Nothing here.</p>{% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

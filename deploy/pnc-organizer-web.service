@@ -1,0 +1,16 @@
+# The web app (python -m taskbot.web) as a service of the Pi user, on 127.0.0.1:8002 behind
+# Pineapple Hub. Installed by deploy/install-user-services.sh into ~/.config/systemd/user/.
+# Logs: journalctl --user -u pnc-organizer-web -f
+[Unit]
+Description=PNC Organizer web app (behind Pineapple Hub)
+After=network-online.target
+
+[Service]
+WorkingDirectory=__DIR__
+EnvironmentFile=__DIR__/.env
+ExecStart=__DIR__/.venv/bin/python -m taskbot.web
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -22,8 +22,8 @@ from telegram.ext import (
     filters,
 )
 
+from . import hub_access, views
 from . import keyboards as kb
-from . import views
 from .config import Config
 from .db import Database, TaskFilter
 from .models import OPEN_STATUSES, Status
@@ -87,6 +87,9 @@ Fields: title, description, priority, status, owner, deadline, project, feature,
 /cancel — abort the current input
 /whoami — your Telegram id
 
+<b>Web app</b>
+The same tasks, with lists, matrix, calendar and setup pages, are in the browser: open PNC Organizer from the Pineapple apps page (log in there with your Telegram ID).
+
 Dates: DD/MM/YYYY, today, tomorrow, +3d, +2w, monday, none."""
 
 COMMANDS = [
@@ -148,14 +151,14 @@ def restricted(func):
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         cfg = cfg_of(context)
-        if user is None or user.id not in cfg.allowed_users:
+        if user is None or not hub_access.is_allowed(cfg, user.id):
             log.warning("Unauthorized access from user %s", user.id if user else None)
             if update.callback_query:
                 await update.callback_query.answer("Not authorized", show_alert=True)
             elif update.effective_chat and update.effective_chat.type == ChatType.PRIVATE and update.message:
                 await update.message.reply_text(
                     f"⛔ Not authorized. Your Telegram user id is {user.id if user else '?'} — "
-                    "ask the admin to add it to TASKBOT_ALLOWED_USERS."
+                    "ask the admin to give it access (Pineapple Hub Admin menu or TASKBOT_ALLOWED_USERS)."
                 )
             return
         try:
@@ -1398,6 +1401,10 @@ async def job_digest(context: ContextTypes.DEFAULT_TYPE) -> None:
         svc.db.mark_digest_sent(chat["chat_id"], today)
 
 
+async def job_hub_access(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await hub_access.refresh(cfg_of(context))
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     log.exception("Unhandled error", exc_info=context.error)
     if isinstance(update, Update) and update.effective_message:
@@ -1416,7 +1423,7 @@ def build_application(cfg: Config, svc: Optional[TaskService] = None, bot=None) 
     """Build the bot. `svc` and `bot` can be injected for tests."""
     if not cfg.token and bot is None:
         raise SystemExit("TASKBOT_TOKEN is not set")
-    if not cfg.allowed_users:
+    if not cfg.allowed_users and not cfg.hub_secret:
         log.warning("TASKBOT_ALLOWED_USERS is empty: nobody can use the bot. Use /whoami to get your id.")
     svc = svc or TaskService(Database(cfg.db_path), cfg)
     builder = Application.builder().post_init(_post_init)
@@ -1448,6 +1455,7 @@ def build_application(cfg: Config, svc: Optional[TaskService] = None, bot=None) 
     app.add_error_handler(on_error)
 
     app.job_queue.run_repeating(job_reminders, interval=cfg.reminder_interval, first=10)
+    app.job_queue.run_repeating(job_hub_access, interval=hub_access.REFRESH_SECONDS, first=1)
     app.job_queue.run_daily(job_digest, time=time(cfg.digest_time.hour, cfg.digest_time.minute,
                                                    tzinfo=cfg.timezone))
     return app

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_row %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="views">
+  {% for key, label in VIEWS.items() %}
+  <a href="/tasks?view={{ key }}" {% if view == key %}class="on"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</div>
+
+<details class="filters" {% if filters_on %}open{% endif %}>
+  <summary>🔎 Search and filters{% if filters_on %} ({{ filters_on|length }} on){% endif %}</summary>
+  <form method="get" action="/tasks" class="grid">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if params.day %}<input type="hidden" name="day" value="{{ params.day }}">{% endif %}
+    <label>Text <input name="q" value="{{ params.q or '' }}" placeholder="words in title or description"></label>
+    <label>Owner <select name="owner"><option value="">any</option>
+      {% for o in owners %}<option {% if params.owner == o.name %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+    <label>Project <select name="project"><option value="">any</option>
+      {% for p in projects %}<option {% if params.project == p.name %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>Feature <select name="feature"><option value="">any</option>
+      {% for f in features %}<option value="{{ f.name }}" data-project="{{ f.project_name }}" {% if params.feature == f.name and params.project == f.project_name %}selected{% endif %}>{{ f.project_name }} / {{ f.name }}</option>{% endfor %}</select></label>
+    <label>Folder <select name="folder"><option value="">any</option>
+      {% for f in folders %}<option {% if params.folder == f.name %}selected{% endif %}>{{ f.name }}</option>{% endfor %}</select></label>
+    <label>Tag <select name="tag"><option value="">any</option>
+      {% for t in tags %}<option value="{{ t.tag }}" {% if params.tag == t.tag %}selected{% endif %}>#{{ t.tag }} ({{ t.n }})</option>{% endfor %}</select></label>
+    <label>Status <select name="status"><option value="">open ones</option>
+      {% for s in Status %}<option value="{{ s.value }}" {% if params.status == s.value|string %}selected{% endif %}>{{ s.icon }} {{ s.label }}</option>{% endfor %}</select></label>
+    <label>Priority <select name="priority"><option value="">any</option>
+      {% for p in Priority %}<option value="{{ p.value }}" {% if params.priority == p.value|string %}selected{% endif %}>{{ p.icon }} {{ p.label }}</option>{% endfor %}</select></label>
+    <div class="actions"><button class="btn primary">Apply</button> <a class="btn" href="/tasks?view={{ view }}">Clear</a></div>
+  </form>
+</details>
+
+<h1>{{ title }} <small>{{ tasks|length }} task{{ '' if tasks|length == 1 else 's' }} · by deadline</small></h1>
+{% for e in errors %}<div class="flash bad">❗ {{ e }}</div>{% endfor %}
+{% if tasks %}
+<ul class="tasks">
+  {% for t in tasks %}{{ task_row(t, csrf, today, path ~ ('?' ~ query if query else '')) }}{% endfor %}
+</ul>
+{% else %}
+<p class="empty">No tasks here. <a href="/tasks/new">Create one</a>.</p>
+{% endif %}
+{% endblock %}

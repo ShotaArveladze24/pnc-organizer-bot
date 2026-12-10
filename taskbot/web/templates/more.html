@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}More{% endblock %}
+{% block content %}
+<h1>More</h1>
+<section class="card">
+  <h2>📊 Statistics</h2>
+  <div class="stats">
+    <div><b>{{ stats.total }}</b>tasks</div>
+    <div class="{% if stats.overdue %}late{% endif %}"><b>{{ stats.overdue }}</b>overdue</div>
+    <div><b>{{ stats.completed_this_week }}</b>completed this week</div>
+  </div>
+  <ul class="plain">
+    {% for s, n in stats.by_status.items() %}<li><a href="/tasks?view=all&status={{ s.value }}">{{ s.icon }} {{ s.label }}</a>: {{ n }}</li>{% endfor %}
+  </ul>
+</section>
+
+<section class="card">
+  <h2>🏷 Tags <small>open tasks</small></h2>
+  <p>{% for t in tags %}<a class="tag" href="/tasks?tag={{ t.tag|urlencode }}">#{{ t.tag }} ({{ t.n }})</a> {% else %}No tags yet.{% endfor %}</p>
+</section>
+
+<section class="card">
+  <h2>☀️ Daily digest</h2>
+  <p>Every morning at {{ digest_time }} the bot sends you overdue, due-today and high-priority tasks in Telegram.
+     It is <b>{{ "on" if digest_on else "off" }}</b> for your chat.</p>
+  <form method="post" action="/digest" class="inline">{{ hidden(csrf) }}<input type="hidden" name="on" value="{{ '0' if digest_on else '1' }}">
+    <button class="btn">{{ "Turn off" if digest_on else "Turn on" }}</button></form>
+</section>
+
+<section class="card">
+  <h2>⬇️ Export</h2>
+  <p><a class="btn" href="/export">Download all tasks (CSV)</a></p>
+</section>
+
+<section class="card">
+  <h2>🤖 In Telegram</h2>
+  <p>The same tasks are in <a href="https://t.me/pnc_organizer_bot" target="_blank" rel="noopener">@pnc_organizer_bot</a>:
+     send it a text, a link or a file to propose a new task; send a file with caption <code>#12</code> to attach it to task 12.
+     /help lists every command.</p>
+</section>
+{% endblock %}

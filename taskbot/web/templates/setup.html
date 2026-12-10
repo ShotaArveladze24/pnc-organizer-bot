@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_macros.html" import hidden %}
+{% block title %}Setup<script>
+document.querySelectorAll("form[data-rename]").forEach(function (f) {
+  f.addEventListener("submit", function (e) {
+    var n = prompt("New name for " + f.dataset.rename, f.dataset.rename);
+    if (!n || n === f.dataset.rename) { e.preventDefault(); return; }
+    f.elements["new"].value = n;
+  });
+});
+document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+  f.addEventListener("submit", function (e) { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
+});
+</script>
+{% endblock %}
+{% block content %}
+<h1>Setup</h1>
+
+<section class="card" id="owner">
+  <h2>👤 Owners</h2>
+  <table class="list">
+    <tr><th>Name</th><th>Telegram ID (gets reminders)</th><th></th></tr>
+    {% for o in owners %}
+    <tr>
+      <td>{{ o.name }}{% if o.name|lower == default_owner|lower %} <small>default</small>{% endif %}</td>
+      <td><form method="post" action="/setup/owner/link" class="row">{{ hidden(csrf) }}<input type="hidden" name="name" value="{{ o.name }}">
+        <input name="telegram_id" value="{{ o.telegram_user_id or '' }}" inputmode="numeric" placeholder="none"><button class="btn small">Save</button></form></td>
+      <td class="right">
+        {% if o.name|lower != default_owner|lower %}
+        <form method="post" action="/setup/owner/rename" class="row" data-rename="{{ o.name }}">{{ hidden(csrf) }}
+          <input type="hidden" name="name" value="{{ o.name }}"><input type="hidden" name="new"><button class="link">rename</button></form>
+        <form method="post" action="/setup/owner/delete" class="inline" data-confirm="Delete owner {{ o.name }}?">{{ hidden(csrf) }}
+          <input type="hidden" name="name" value="{{ o.name }}"><button class="link">delete</button></form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  <form method="post" action="/setup/owner/add" class="row">{{ hidden(csrf) }}
+    <input name="name" placeholder="New owner name" required><input name="telegram_id" placeholder="Telegram ID (optional)" inputmode="numeric">
+    <button class="btn">Add owner</button></form>
+  <p class="hint">An owner linked to a Telegram ID also receives the reminders of their tasks privately (they must have started @pnc_organizer_bot).</p>
+</section>
+
+<section class="card" id="project">
+  <h2>📁 Projects and 🧩 features</h2>
+  <table class="list">
+    {% for p in projects %}
+    <tr class="proj">
+      <td><a href="/tasks?project={{ p.name|urlencode }}"><b>{{ p.name }}</b></a>{% if p.is_default %} <small>default for new tasks</small>{% endif %}</td>
+      <td>{{ p.open_tasks }} open</td>
+      <td class="right">
+        <form method="post" action="/setup/project/rename" class="inline" data-rename="{{ p.name }}">{{ hidden(csrf) }}
+          <input type="hidden" name="name" value="{{ p.name }}"><input type="hidden" name="new"><button class="link">rename</button></form>
+        {% if not p.is_default %}
+        <form method="post" action="/setup/project/delete" class="inline" data-confirm="Delete project {{ p.name }}? Its tasks move to the default project.">{{ hidden(csrf) }}
+          <input type="hidden" name="name" value="{{ p.name }}"><button class="link">delete</button></form>
+        {% endif %}
+      </td>
+    </tr>
+      {% for f in features if f.project_id == p.id %}
+      <tr>
+        <td class="indent">└ 🧩 <a href="/tasks?project={{ p.name|urlencode }}&feature={{ f.name|urlencode }}">{{ f.name }}</a></td>
+        <td>{{ f.open_tasks }} open</td>
+        <td class="right">
+          <form method="post" action="/setup/feature/rename" class="inline" data-rename="{{ f.name }}">{{ hidden(csrf) }}
+            <input type="hidden" name="project" value="{{ p.name }}"><input type="hidden" name="name" value="{{ f.name }}"><input type="hidden" name="new"><button class="link">rename</button></form>
+          <form method="post" action="/setup/feature/delete" class="inline" data-confirm="Delete feature {{ f.name }}? Its tasks stay in the project.">{{ hidden(csrf) }}
+            <input type="hidden" name="project" value="{{ p.name }}"><input type="hidden" name="name" value="{{ f.name }}"><button class="link">delete</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    {% endfor %}
+  </table>
+  <form method="post" action="/setup/project/add" class="row">{{ hidden(csrf) }}
+    <input name="name" placeholder="New project name" required><button class="btn">Add project</button></form>
+  <form method="post" action="/setup/feature/add" class="row">{{ hidden(csrf) }}
+    <select name="project">{% for p in projects %}<option>{{ p.name }}</option>{% endfor %}</select>
+    <input name="name" placeholder="New feature name" required><button class="btn">Add feature</button></form>
+</section>
+
+<section class="card" id="folder">
+  <h2>🗄 Folders</h2>
+  <table class="list">
+    {% for f in folders %}
+    <tr>
+      <td><a href="/tasks?folder={{ f.name|urlencode }}">{{ f.name }}</a></td><td>{{ f.open_tasks }} open</td>
+      <td class="right">
+        <form method="post" action="/setup/folder/rename" class="inline" data-rename="{{ f.name }}">{{ hidden(csrf) }}
+          <input type="hidden" name="name" value="{{ f.name }}"><input type="hidden" name="new"><button class="link">rename</button></form>
+        <form method="post" action="/setup/folder/delete" class="inline" data-confirm="Delete folder {{ f.name }}? Its tasks are kept.">{{ hidden(csrf) }}
+          <input type="hidden" name="name" value="{{ f.name }}"><button class="link">delete</button></form>
+      </td>
+    </tr>
+    {% else %}<tr><td class="empty">No folders yet.</td></tr>{% endfor %}
+  </table>
+  <form method="post" action="/setup/folder/add" class="row">{{ hidden(csrf) }}
+    <input name="name" placeholder="New folder name (e.g. Work, Home)" required><button class="btn">Add folder</button></form>
+</section>
+<script>
+document.querySelectorAll("form[data-rename]").forEach(function (f) {
+  f.addEventListener("submit", function (e) {
+    var n = prompt("New name for " + f.dataset.rename, f.dataset.rename);
+    if (!n || n === f.dataset.rename) { e.preventDefault(); return; }
+    f.elements["new"].value = n;
+  });
+});
+document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+  f.addEventListener("submit", function (e) { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
+});
+</script>
+{% endblock %}

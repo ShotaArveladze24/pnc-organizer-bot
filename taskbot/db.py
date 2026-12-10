@@ -150,6 +150,10 @@ class Database:
         self.conn = sqlite3.connect(path, check_same_thread=False, detect_types=0)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        # The bot and the web app are two processes on the same file: WAL lets them read while the
+        # other writes, and a short wait replaces "database is locked" errors.
+        self.conn.execute("PRAGMA busy_timeout = 5000")
+        self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 

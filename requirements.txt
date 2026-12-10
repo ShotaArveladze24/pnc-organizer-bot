@@ -1,2 +1,8 @@
 python-telegram-bot[job-queue]>=21.0,<23
 tzdata
+# Web app (python -m taskbot.web), opened through Pineapple Hub
+fastapi>=0.110
+uvicorn>=0.29
+jinja2>=3.1
+python-multipart>=0.0.9
+httpx>=0.27
