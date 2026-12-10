@@ -139,3 +139,8 @@ def test_setup_project_style_and_archive(client, svc):
     client.post("/setup/project/archive", data={"csrf": token(client), "name": "Side"})
     assert "Side" not in [x["name"] for x in svc.db.list_projects()]
     assert "Archived projects" in client.get("/setup").text
+
+
+def test_hub_button_on_every_page(client, svc):
+    for url in ("/tasks", "/board", "/settings"):
+        assert '<a href="/hub" class="hubbtn"' in client.get(url).text

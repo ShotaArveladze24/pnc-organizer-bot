@@ -19,7 +19,9 @@ h2 { font-size:1.05rem; margin:0 0 .6rem; }
 .top nav a { padding:.3rem .6rem; border-radius:6px; color:var(--ink); }
 .top nav a.on { background:var(--bg); font-weight:600; }
 .top nav a.new { background:var(--accent); color:#fff; margin-left:auto; }
-.who { display:flex; gap:.8rem; color:var(--mute); font-size:.9rem; }
+.who { display:flex; align-items:center; gap:.8rem; color:var(--mute); font-size:.9rem; }
+.who a.hubbtn { background:var(--accent); color:#fff; padding:.3rem .75rem; border-radius:99px; font-weight:600; white-space:nowrap; }
+.who a.hubbtn:hover { text-decoration:none; filter:brightness(1.1); }
 .flash { background:#e8f3ec; color:#1f5135; border:1px solid #bfdcc9; padding:.55rem .8rem; border-radius:8px; margin-bottom:1rem; white-space:pre-line; }
 .flash.bad { background:#fdecea; color:#7a2018; border-color:#f3c3bd; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .flash { background:#173023; color:#bfe6cd; border-color:#24523a; }
