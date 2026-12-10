@@ -123,6 +123,14 @@ nav.side h3 a { display:inline; padding:0; color:inherit; }
   .who span, .who kbd { display:none; }
   .quickadd input[name=text]::placeholder { color:transparent; }
 }
+/* Phones: two rows, so the 🍍 Hub button never leaves the screen */
+@media (max-width: 600px) {
+  .top { flex-wrap:wrap; }
+  .who { margin-left:auto; gap:.6rem; }
+  .quickadd { order:3; flex:1 1 100%; max-width:none; min-width:0; }
+  .quickadd input[name=text] { min-width:0; }
+  nav.side { top:5.6rem; }
+}
 /* ---- lists ---- */
 h2.group, h3.group { font-size:.95rem; margin:1rem 0 .4rem; padding-bottom:.2rem; border-bottom:1px solid var(--line); }
 details.display { margin:-.4rem 0 .8rem; } details.display summary { cursor:pointer; color:var(--mute); font-size:.9rem; }

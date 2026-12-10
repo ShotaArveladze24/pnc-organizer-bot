@@ -39,7 +39,7 @@ from ..views import deadline_badge
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 MAX_UPLOAD = 20 * 1024 * 1024  # Telegram bots can send and fetch files up to 20 MB
-STATIC_VERSION = "4"
+STATIC_VERSION = "5"
 
 VIEWS = {
     "open": "Open", "today": "Today", "week": "This week", "nextweek": "Next week", "overdue": "Overdue",
